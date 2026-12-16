@@ -16,7 +16,7 @@ export interface Doc {
   view: View; hidden: number[]; selection: number[];
 }
 export type Tool = 'select' | 'hand' | NodeKind | 'relationshipEdge' | 'specializationEdge';
-export type DialogName = 'sql' | 'rules' | 'settings' | 'help' | 'shortcuts' | 'about' | 'db' | 'share';
+export type DialogName = 'sql' | 'rules' | 'settings' | 'help' | 'shortcuts' | 'about' | 'db' | 'share' | 'imprint' | 'privacy';
 export interface Settings {
   lang: Lang; theme: 'system' | 'light' | 'dark'; transform: Transform; autosave: boolean; autoValidate: boolean; minimap: boolean; panel: boolean; snap: boolean;
   sql: { dialect: DialectId; autoKeys: boolean; delimited: boolean; strict: boolean; skipDerived: boolean };

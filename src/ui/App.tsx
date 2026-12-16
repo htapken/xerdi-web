@@ -111,7 +111,7 @@ function Status() {
   return <footer className="status"><button type="button" className={problems.length ? (bad ? 'bad' : 'warn') : 'ok'} onClick={() => { setSettings({ panel: true }); set({ panelTab: 'check' }); }}>
     {problems.length ? tr(`${problems.length} Hinweis${problems.length > 1 ? 'e' : ''} zur Struktur`, `${problems.length} structure issue${problems.length > 1 ? 's' : ''}`) : tr('Struktur in Ordnung', 'Structure is valid')}</button>
     <span role="status">{hint}</span>{hidden > 0 && <button type="button" onClick={() => act.hideAttributes(undefined, false)}>{tr(`${hidden} Attribute ausgeblendet, anzeigen`, `${hidden} attributes hidden, show`)}</button>}<span className="grow" />
-    <span>{dirty ? tr('Im Browser gesichert, nicht als Datei', 'Kept in the browser, not saved as a file') : ''}</span><button type="button" title={tr('Einpassen', 'Fit')} onClick={() => act.fit()}>{Math.round(zoom * 100)} %</button></footer>;
+    <span>{dirty ? tr('Im Browser gesichert, nicht als Datei', 'Kept in the browser, not saved as a file') : ''}</span><button type="button" onClick={() => set({ dialog: 'imprint' })}>{tr('Impressum', 'Imprint')}</button><button type="button" onClick={() => set({ dialog: 'privacy' })}>{tr('Datenschutz', 'Privacy')}</button><button type="button" title={tr('Einpassen', 'Fit')} onClick={() => act.fit()}>{Math.round(zoom * 100)} %</button></footer>;
 }
 
 const Toasts = () => { const t = useStore((s) => s.toasts); return <div className="toasts" aria-live="polite">{t.map((x) => <div key={x.id} className={`toast ${x.kind}`}>{x.text}</div>)}</div>; };

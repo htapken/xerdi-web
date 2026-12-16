@@ -9,6 +9,8 @@ const { version } = JSON.parse(readFileSync('package.json', 'utf8')) as { versio
 export default defineConfig({
   base: './',
   plugins: [react()],
+  // Lizenztexte der mitgelieferten Bibliotheken, verlinkt in „Über XERDi“
+  build: { license: { fileName: 'lizenzen.md' } },
   define: { __VERSION__: JSON.stringify(version) },
   test: { environment: 'jsdom', testTimeout: 60000, 
     // GEN_OUT=… npm test: schreibt statt der Tests Zufallsdiagramme als XML (tests/generate.gen.ts)

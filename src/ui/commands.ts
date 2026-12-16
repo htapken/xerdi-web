@@ -114,6 +114,9 @@ export function menus() {
       { label: tr('Handbuch', 'Manual'), keys: 'F1', run: () => set({ dialog: 'help' }) },
       { label: tr('Tastenkürzel', 'Keyboard shortcuts'), keys: '?', run: () => set({ dialog: 'shortcuts' }) },
       { label: tr('Über XERDi', 'About XERDi'), run: () => set({ dialog: 'about' }) },
+      SEP,
+      { label: tr('Impressum', 'Imprint'), run: () => set({ dialog: 'imprint' }) },
+      { label: tr('Datenschutzerklärung', 'Privacy policy'), run: () => set({ dialog: 'privacy' }) },
     ] },
   ];
 }

@@ -60,6 +60,10 @@ npm run local
 
 Danach steht unter <http://localhost:4173> im SQL-Dialog „In Datenbank schreiben“ zur Verfügung. Der Dienst ist nur von diesem Rechner aus erreichbar und speichert keine Zugangsdaten. Unter PostgreSQL wird das Skript ganz oder gar nicht ausgeführt. Bei den übrigen Systemen bleiben bereits ausgeführte Anweisungen nach einem Fehler bestehen. Verbindungen zu SQL Server akzeptieren auch selbst signierte Zertifikate.
 
+## Impressum und Datenschutz
+
+Beide Texte stehen in `src/ui/Legal.tsx`, die Angaben zur verantwortlichen Person dort ganz oben. Die Datenschutzerklärung beschreibt den Betrieb über GitHub Pages. Wer XERDi an anderer Stelle bereitstellt, muss beides anpassen.
+
 ## Auf GitHub Pages veröffentlichen
 
 1. Das Repository unter *Settings → General* öffentlich schalten.

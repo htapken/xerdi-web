@@ -13,6 +13,7 @@ import { DIALECTS, generate, type DialectId } from '../transform';
 import { schemaLines } from '../transform/er2rel';
 import { Help, Shortcuts } from './Help';
 import { Check, Field, Segments } from './Inspector';
+import { Imprint, Privacy } from './Legal';
 import { kindName, stepName, transformName } from './texts';
 
 export function Dialog({ title, children, onClose, wide, medium, foot }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean; medium?: boolean; foot?: ReactNode }) {
@@ -158,13 +159,15 @@ const About = () => <Dialog title={tr('Über XERDi', 'About XERDi')} onClose={cl
   <h3>{tr('Ursprüngliches Programm', 'Original program')}</h3>
   <dl className="credits"><dt>Prof. Dr.-Ing. Heiko Tapken ({tr('Hochschule Osnabrück', 'Osnabrück University of Applied Sciences')})</dt><dd>{tr('Projektleitung', 'Project lead')}</dd><dt>Dr. Marco Grawunder ({tr('Uni Oldenburg', 'University of Oldenburg')})</dt><dd>{tr('Projektleitung', 'Project lead')}</dd><dt>Christian Burmeister ({tr('Uni Oldenburg', 'University of Oldenburg')})</dt><dd>{tr('Transformationen, XML', 'Transformations, XML')}</dd><dt>Kiril Schroeder, Maik Fruhner ({tr('Hochschule Osnabrück', 'Osnabrück University of Applied Sciences')})</dt><dd>{tr('Anzeige, Bedienung, Modell', 'Display, user interface, model')}</dd><dt>Fabian Schipp ({tr('Uni Oldenburg', 'University of Oldenburg')})</dt><dd>{tr('Krähenfuß-Notation, Darstellung', 'Crow’s foot notation, rendering')}</dd><dt>Timo Schröder ({tr('Hochschule Osnabrück', 'Osnabrück University of Applied Sciences')})</dt><dd>{tr('Überarbeitungen', 'Revisions')}</dd></dl>
   <p className="muted">{tr('Diese Webversion ist eine Neuentwicklung. Die Überführungsregeln wurden gegen die Ausgaben des ursprünglichen Programms getestet.', 'This web version is a rewrite. Its mapping rules are tested against the output of the original program.')}</p>
-  <p className="muted">XERDi Web {__VERSION__}</p></div></Dialog>;
+  <p className="muted">XERDi Web {__VERSION__} · <a href="./lizenzen.md" target="_blank" rel="noreferrer">{tr('Lizenzen der verwendeten Bibliotheken', 'Licences of the libraries used')}</a></p></div></Dialog>;
 declare const __VERSION__: string;
 
 export function Dialogs() {
   const dialog = useStore((s) => s.dialog), c = useStore((s) => s.confirm);
   return <>
     {dialog === 'sql' && <SqlDialog />}{dialog === 'db' && <DbDialog />}{dialog === 'rules' && <RulesDialog />}{dialog === 'settings' && <SettingsDialog />}{dialog === 'about' && <About />}{dialog === 'share' && <ShareDialog />}
+    {dialog === 'imprint' && <Dialog title={tr('Impressum', 'Imprint')} onClose={closeDialog}><Imprint /></Dialog>}
+    {dialog === 'privacy' && <Dialog medium title={tr('Datenschutzerklärung', 'Privacy policy')} onClose={closeDialog}><Privacy /></Dialog>}
     {dialog === 'help' && <Dialog medium title={tr('Handbuch', 'Manual')} onClose={closeDialog}><Help /></Dialog>}
     {dialog === 'shortcuts' && <Dialog title={tr('Tastenkürzel', 'Keyboard shortcuts')} onClose={closeDialog}><Shortcuts /></Dialog>}
     {c && <Dialog title={c.text} onClose={() => c.done('cancel')} foot={<><span className="grow" />{[...c.buttons].reverse().map((b) => <button key={b.value} type="button" autoFocus={b.primary} className={`button${b.primary ? ' primary' : ''}${b.danger ? ' danger' : ''}`} onClick={() => c.done(b.value)}>{b.label}</button>)}</>}>{c.detail && <p>{c.detail}</p>}</Dialog>}
