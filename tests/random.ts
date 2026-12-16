@@ -1,6 +1,6 @@
 import { DATATYPES, DATATYPE_NAMES } from '../src/model/datatypes';
-import { Index } from '../src/model/ops';
-import type { Diagram, Domain, Transform } from '../src/model/types';
+import { Index, canDock, makeEdge, nextId, setRange } from '../src/model/ops';
+import type { Diagram, Domain, Max, Transform } from '../src/model/types';
 
 /** Kleiner reproduzierbarer Zufallsgenerator (mulberry32) */
 export function rng(seed: number) {
@@ -92,5 +92,40 @@ export function randomDiagram(seed: number): Diagram {
   for (const e of d.edges) if (!e.id) e.id = ++id;
   // Beschreibungen gehören im Original nur an einfache oder zusammengesetzte, aber vorhandene Objekte
   void new Index(d);
+  return d;
+}
+
+/** Ergänzt ein Zufallsdiagramm um Rollen, (min,max), Prädikate, definierende Attribute und Kategorien. */
+export function richDiagram(seed: number): Diagram {
+  const d = randomDiagram(seed), r = rng(seed + 5000), chance = (p: number) => r() < p;
+  const pick = <T,>(a: readonly T[]) => a[Math.floor(r() * a.length)];
+  if (chance(0.5)) d.minmax = true;
+  for (const e of d.edges) {
+    if (e.kind === 'relationshipEdge') {
+      if (chance(0.4)) e.role = pick(['Chef', 'Vertretung von', "O'Rolle", 'ü<&>"']);
+      if (chance(0.5)) setRange(d, e.id, pick([0, 1, 3]), pick<Max>([1, 'n', 7]));
+    }
+    if (e.kind === 'specializationEdge' && chance(0.5)) e.predicate = pick(["'x'", 'Wert > 5 & a < "b"']);
+  }
+  for (const n of d.nodes) if (n.kind === 'generalization' && chance(0.6)) {
+    const ix = new Index(d), a = ix.allAttributesOf(ix.superOfSpot(n.id)!).filter((x) => !ix.isComplex(x));
+    if (a.length) n.attribute = pick(a);
+  }
+  for (let k = 0; k < 2; k++) {
+    let id = nextId(d);
+    const entities = d.nodes.filter((n) => n.kind === 'entity').map((n) => n.id), spot = id++;
+    d.nodes.push({ id: spot, kind: 'category', x: 0, y: 0, total: chance(0.5), sharedKey: chance(0.4) });
+    const connect = (kind: 'categoryEdge' | 'unionEdge', wanted: number) => {
+      for (const t of [...entities].sort(() => r() - 0.5)) {
+        const e = makeEdge(kind, id, { node: spot }, { x: 0, y: 0 });
+        if (!wanted || !canDock(new Index(d), e, 'to', t)) continue;
+        e.to = { node: t }; wanted--; id++;
+        if (e.kind === 'unionEdge' && chance(0.3)) e.predicate = 'p = 1';
+        d.edges.push(e);
+      }
+    };
+    connect('categoryEdge', 1); connect('unionEdge', 3);
+    if (!new Index(d).categoryEdge(spot)) { d.nodes = d.nodes.filter((n) => n.id !== spot); d.edges = d.edges.filter((e) => !('node' in e.from) || e.from.node !== spot); }
+  }
   return d;
 }

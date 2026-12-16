@@ -1,6 +1,6 @@
 import { tr } from '../i18n';
 import { domainLabel } from '../model/datatypes';
-import { Index } from '../model/ops';
+import { Index, nodeOf } from '../model/ops';
 import type { Diagram } from '../model/types';
 import { kindName } from '../ui/texts';
 import { frame, pageOps, placed, toSvg, writePdf, type PdfPage } from './export';
@@ -18,9 +18,22 @@ function sections(d: Diagram): Section[] {
   const attrs = (o: number) => ix.allAttributesOf(o).map((a) => path(a) + (ix.attribute(a).key !== 'none' ? ' *' : '')).join(', ');
   add(tr('Entitäten', 'Entities'), [N, tr('Attribute (* = Schlüssel)', 'Attributes (* = key)'), D], d.nodes.flatMap((n) => (n.kind === 'entity' ? [[n.name + (n.weak ? tr(' (schwach)', ' (weak)') : ''), attrs(n.id), n.description]] : [])), [0.22, 0.4, 0.38]);
   add(tr('Beziehungen', 'Relationships'), [N, tr('Teilnehmer', 'Participants'), tr('Attribute', 'Attributes'), D], d.nodes.flatMap((n) => (n.kind === 'relationship'
-    ? [[n.name + (n.identifying ? tr(' (identifizierend)', ' (identifying)') : ''), ix.participants(n.id).map((p) => `${name(p.entity)} (${p.cardinality.toUpperCase()}${p.total ? ', total' : ''})`).join(', '), attrs(n.id), n.description]] : [])), [0.2, 0.33, 0.2, 0.27]);
+    ? [[n.name + (n.identifying ? tr(' (identifizierend)', ' (identifying)') : ''), ix.participants(n.id).map((p) => `${p.edge.role ? `${p.edge.role}: ` : ''}${name(p.entity)} (${d.minmax ? ((r) => `${r.min},${String(r.max).toUpperCase()}`)(ix.range(p.edge)) : p.cardinality.toUpperCase() + (p.total ? ', total' : '')})`).join(', '), attrs(n.id), n.description]] : [])), [0.2, 0.33, 0.2, 0.27]);
   add(tr('Attribute', 'Attributes'), [N, tr('Gehört zu', 'Belongs to'), tr('Domäne', 'Domain'), D], d.nodes.flatMap((n) => (n.kind === 'attribute'
     ? [[path(n.id), name(ix.ownerOf(n.id)), ix.isComplex(n.id) ? tr('zusammengesetzt', 'composite') : domainLabel(n.domain), n.description]] : [])), [0.25, 0.2, 0.22, 0.33]);
+  const member = (id: number | undefined, p?: string) => name(id) + (p ? ` [${p}]` : '');
+  const kinds = (a: string, total: boolean) => `${a}, ${total ? 'total' : tr('partiell', 'partial')}`;
+  add(tr('Generalisierungen und Kategorien', 'Generalizations and categories'), [tr('Superentität', 'Super entity'), tr('Subentität', 'Sub entity'), tr('Art', 'Type')], [
+    ...d.nodes.flatMap((n) => {
+      if (n.kind === 'generalization') {
+        const by = ix.definingAttribute(n)?.name;
+        return [[name(ix.superOfSpot(n.id)), ix.specEdgesOf(n.id).map((e) => member(nodeOf(e.to), e.predicate && (by ? `${by} = ${e.predicate}` : e.predicate))).join(', '), kinds(n.disjoint ? tr('disjunkt', 'disjoint') : tr('überlappend', 'overlapping'), n.total)]];
+      }
+      if (n.kind === 'category') return [[ix.unionEdgesOf(n.id).map((e) => member(nodeOf(e.to), e.predicate)).join(', '), name(ix.categoryOf(n.id)), kinds(tr('Kategorie', 'category'), n.total)]];
+      return [];
+    }),
+    ...d.edges.flatMap((e) => (e.kind === 'specializationEdge' && ix.isDirect(e) ? [[name(nodeOf(e.from)), member(nodeOf(e.to), e.predicate), tr('einzelne Subentität', 'single sub entity')]] : [])),
+  ], [0.33, 0.42, 0.25]);
   const rules = (t: 'constraint' | 'derivation') => d.rules.filter((r) => r.type === t).map((r, i) => [String(i + 1), name(r.about) ? `${name(r.about)} (${kindName(ix.kind(r.about)!)})` : '', r.text]);
   add(tr('Einschränkungen', 'Constraints'), [tr('Nr.', 'No.'), tr('Betrifft', 'Concerns'), tr('Regel', 'Rule')], rules('constraint'), [0.07, 0.25, 0.68]);
   add(tr('Ableitungen', 'Derivations'), [tr('Nr.', 'No.'), tr('Betrifft', 'Concerns'), tr('Regel', 'Rule')], rules('derivation'), [0.07, 0.25, 0.68]);

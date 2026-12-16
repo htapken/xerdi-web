@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { getLang, setLang, tr, type Lang } from '../i18n';
 import { emptyDiagram } from '../model/ops';
 import type { Diagram, NodeKind, Transform } from '../model/types';
-import type { DialectId } from '../transform';
+import { DIALECTS, type DialectId } from '../transform';
 
 export interface View { x: number; y: number; zoom: number }
 export interface Doc {
@@ -26,7 +26,7 @@ interface State {
 
 const DEFAULTS: Settings = {
   lang: getLang(), theme: 'system', transform: '3', autosave: false, autoValidate: true, minimap: true, panel: globalThis.innerWidth > 820, snap: true,
-  sql: { dialect: 'modern:postgresql', autoKeys: false, delimited: false, strict: false, skipDerived: false },
+  sql: { dialect: 'postgresql', autoKeys: false, delimited: false, strict: false, skipDerived: false },
 };
 let counter = 0;
 const newKey = () => `${Date.now().toString(36)}-${counter++}`;
@@ -42,9 +42,13 @@ const read = <T,>(k: string): T | undefined => { try { const s = localStorage.ge
 function initial(): State {
   const s = read<Partial<Settings>>(SETTINGS);
   const settings: Settings = { ...DEFAULTS, ...s, sql: { ...DEFAULTS.sql, ...s?.sql } };
+  // Gespeicherte Auswahl eines entfernten Dialekts ersetzen
+  if (!DIALECTS.some((d) => d.id === settings.sql.dialect)) settings.sql.dialect = DIALECTS.find((d) => settings.sql.dialect.includes(d.id))?.id ?? DEFAULTS.sql.dialect;
   setLang(settings.lang);
   const session = read<Stored>(SESSION);
   const docs = (session?.docs ?? []).filter((x) => x?.diagram?.nodes && x.diagram.edges)
+    // Das Programm startet immer in der Elmasri/Navathe-Notation.
+    .map((x) => ({ ...x, diagram: { ...x.diagram, notation: 0 as const } }))
     .map((x) => newDoc(x.diagram, { key: x.key, saved: x.dirty ? undefined : x.diagram, compressed: x.compressed, view: x.view, hidden: x.hidden ?? [] }));
   if (!docs.length) docs.push(newDoc(emptyDiagram(tr('Neues Diagramm', 'New diagram'))));
   return { docs, active: docs.some((d) => d.key === session?.active) ? session!.active : docs[0].key, tool: 'select', pasted: 0, settings, panelTab: 'props', toasts: [] };

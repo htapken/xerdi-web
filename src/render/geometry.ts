@@ -47,4 +47,13 @@ export function segmentDistance(p: Pt, a: Pt, b: Pt): number {
   const t = l ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l)) : 0;
   return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
 }
+/** true, wenn die Strecke a–b das Rechteck berührt (Liang–Barsky) */
+export function crosses(r: Box, a: Pt, b: Pt): boolean {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  let lo = 0, hi = 1;
+  for (const [p, q] of [[-dx, a.x - r.x], [dx, r.x + r.w - a.x], [-dy, a.y - r.y], [dy, r.y + r.h - a.y]]) {
+    if (p === 0) { if (q < 0) return false; } else if (p < 0) lo = Math.max(lo, q / p); else hi = Math.min(hi, q / p);
+  }
+  return lo <= hi;
+}
 export const lerp = (a: Pt, b: Pt, t: number): Pt => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });

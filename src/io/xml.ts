@@ -1,8 +1,8 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { DATATYPES, defaultParams, newDomain } from '../model/datatypes';
-import { Index, kleukerLabel, nodeOf } from '../model/ops';
+import { Index, nodeOf } from '../model/ops';
 import type {
-  AttributeNode, DatatypeName, DEdge, Diagram, DNode, Domain, End, EndKey, Notation, RelationshipEdge, SpecializationEdge, Transform,
+  AttributeNode, DatatypeName, DEdge, Diagram, DNode, Domain, End, EndKey, Max, Notation, RelationshipEdge, SpecializationEdge, Transform, UnionEdge,
 } from '../model/types';
 import { UNIT } from '../model/types';
 
@@ -26,6 +26,8 @@ const px = (v: number) => Number((v * UNIT).toFixed(4));
 const unit = (px: number) => String(Number((px / UNIT).toFixed(6)));
 const byId = <T extends { id: number }>(a: T[]) => [...a].sort((x, y) => x.id - y.id);
 
+const extras = (e: RelationshipEdge) => ({ role: e.role, min: e.min, max: e.max });
+
 export interface WriteOptions { zoom?: number; anchor?: AnchorFn }
 
 export function toXml(d: Diagram, { zoom = 1, anchor = () => ({ side: 'north', position: 0.5 }) }: WriteOptions = {}): string {
@@ -44,15 +46,11 @@ export function toXml(d: Diagram, { zoom = 1, anchor = () => ({ side: 'north', p
     if (refs.length) tag('attributes', {}, () => refs.forEach((r) => tag('attributeRef', { idref: pad(r) })));
     else tag('attributes', {});
   };
-  // In der Kleuker-Notation erwartet XERDi die dortigen Kürzel; „NC“ wird als „X“ gespeichert.
-  const card = (e: RelationshipEdge) => {
-    if (d.notation !== 1) return { cardinality: e.cardinality, total: e.total };
-    const l = kleukerLabel(ix, e);
-    return { cardinality: l === 'NC' ? 'X' : l, total: false };
-  };
   const isSpot = (id: number | undefined) => ix.kind(id) === 'generalization';
 
   line('<?xml version="1.0" encoding="UTF-8"?>');
+  // Das ursprüngliche XERDi kennt Chen nicht. Es überliest diese Anweisung und öffnet die Datei in Elmasri/Navathe.
+  if (d.notation === 1) line('<?xerdi-web notation="chen"?>');
   tag('eer', { xmlns: EER_NS }, () => {
     tag('head', {}, () => {
       text('name', d.name);
@@ -88,33 +86,38 @@ export function toXml(d: Diagram, { zoom = 1, anchor = () => ({ side: 'north', p
           text('name', n.name);
           attributes(n.id);
           const p = ix.participants(n.id);
-          tag('participatingEntities', {}, p.length ? () => p.forEach((x) => tag('entityRef', { idref: pad(x.entity), ...card(x.edge) })) : undefined);
+          tag('participatingEntities', {}, p.length ? () => p.forEach((x) => tag('entityRef', { idref: pad(x.entity), cardinality: x.edge.cardinality, total: x.edge.total, ...extras(x.edge) })) : undefined);
         });
       }
-      const gen = (id: number, a: Record<string, string | boolean>, sup: number | undefined, subs: number[]) =>
+      const gen = (id: number, a: Record<string, string | boolean | undefined>, sup: number | undefined, subs: [number, string?][]) =>
         tag('generalization', { id: pad(id), ...a }, () => {
           tag('superEntity', {}, sup === undefined ? undefined : () => tag('entityRef', { idref: pad(sup) }));
-          tag('subEntities', {}, subs.length ? () => subs.forEach((s) => tag('entityRef', { idref: pad(s) })) : undefined);
+          tag('subEntities', {}, subs.length ? () => subs.forEach(([s, predicate]) => tag('entityRef', { idref: pad(s), predicate })) : undefined);
         });
-      const sub = (e: SpecializationEdge) => { const s = nodeOf(e.to); return s === undefined ? [] : [s]; };
+      const sub = (e: SpecializationEdge | UnionEdge): [number, string?][] => { const s = nodeOf(e.to); return s === undefined ? [] : [[s, e.predicate]]; };
       for (const n of nodes) if (n.kind === 'generalization')
-        gen(n.id, { type: n.disjoint ? 'disjoint' : 'overlapping', total: n.total, transform: n.transform }, ix.superOfSpot(n.id), ix.specEdgesOf(n.id).flatMap(sub));
+        gen(n.id, { type: n.disjoint ? 'disjoint' : 'overlapping', total: n.total, transform: n.transform, attribute: n.attribute === undefined ? undefined : pad(n.attribute) }, ix.superOfSpot(n.id), ix.specEdgesOf(n.id).flatMap(sub));
       for (const e of byId(d.edges)) if (e.kind === 'specializationEdge' && !isSpot(nodeOf(e.from)))
         gen(e.id, { type: 'overlapping', total: false, transform: e.transform }, nodeOf(e.from), sub(e));
-      for (const n of nodes) if (n.kind !== 'generalization' && n.description)
+      for (const n of nodes) if (n.kind === 'category') tag('category', { id: pad(n.id), total: n.total, sharedKey: n.sharedKey }, () => {
+        const c = ix.categoryOf(n.id), sup = ix.unionEdgesOf(n.id).flatMap(sub);
+        tag('subEntity', {}, c === undefined ? undefined : () => tag('entityRef', { idref: pad(c) }));
+        tag('superEntities', {}, sup.length ? () => sup.forEach(([s, predicate]) => tag('entityRef', { idref: pad(s), predicate })) : undefined);
+      });
+      for (const n of nodes) if ('description' in n && n.description)
         tag('businessRule', { type: 'description', about: pad(n.id) }, () => text('text', n.description));
       for (const r of d.rules)
         tag('businessRule', { type: r.type, about: r.about === undefined ? undefined : pad(r.about) }, () => text('text', r.text));
     });
-    tag('view', { scaleSize: Math.round(50 * zoom), fontSize: Math.round(12 * zoom), notation: d.notation }, () => {
+    tag('view', { scaleSize: Math.round(50 * zoom), fontSize: Math.round(12 * zoom), notation: d.notation === 2 ? 2 : 0, constraints: d.minmax ? 'minmax' : undefined }, () => {
       for (const n of byId(d.nodes))
         tag('node', { idref: pad(n.id), foreground: n.fg?.replace('#', ''), background: n.bg?.replace('#', '') }, () => tag('pointAnchor', { x: unit(n.x), y: unit(n.y) }));
-      for (const kind of ['attributeEdge', 'relationshipEdge', 'generalizationEdge', 'specializationEdge'] as const)
+      for (const kind of ['attributeEdge', 'relationshipEdge', 'generalizationEdge', 'specializationEdge', 'categoryEdge', 'unionEdge'] as const)
         for (const e of d.edges) if (e.kind === kind) {
           const spot = nodeOf(e.from);
-          const total = e.kind === 'relationshipEdge' ? card(e).total
-            : e.kind === 'generalizationEdge' && spot !== undefined ? (ix.nodes.get(spot) as { total: boolean }).total : undefined;
-          tag(kind, { total }, () => {
+          const total = e.kind === 'relationshipEdge' ? e.total
+            : (e.kind === 'generalizationEdge' || e.kind === 'categoryEdge') && spot !== undefined ? (ix.nodes.get(spot) as { total: boolean }).total : undefined;
+          tag(kind, { total, ...(e.kind === 'relationshipEdge' ? extras(e) : 'predicate' in e ? { predicate: e.predicate } : {}) }, () => {
             for (const k of ['from', 'to'] as const) tag(k, {}, () => {
               const end = e[k];
               if ('node' in end) tag('nodeAnchor', { idref: pad(end.node), ...anchor(e, k) });
@@ -122,7 +125,7 @@ export function toXml(d: Diagram, { zoom = 1, anchor = () => ({ side: 'north', p
             });
             if (e.kind === 'relationshipEdge') {
               tag('over', {});
-              tag('label', {}, () => { text('text', card(e).cardinality); tag('pointAnchor', { x: '0.0', y: '0.0' }); });
+              tag('label', {}, () => { text('text', e.cardinality); tag('pointAnchor', { x: '0.0', y: '0.0' }); });
             }
             if (e.kind === 'specializationEdge' && !isSpot(spot)) tag('generalizationRef', { idref: pad(e.id) });
           });
@@ -176,8 +179,10 @@ export function fromXml(xml: string): Loaded {
   const head = kid(root, 'head'), model = kid(root, 'model'), view = kid(root, 'view');
   if (!model) throw new EerFormatError('xml');
   const nv = num(at(view, 'notation'));
-  const notation: Notation = nv === 1 || nv === 2 ? nv : 0;
-  const d: Diagram = { name: txt(kid(head, 'name')), description: txt(kid(head, 'description')), notation, nodes: [], edges: [], rules: [] };
+  const chen = [...doc.childNodes].some((c) => c.nodeName === 'xerdi-web' && /notation="chen"/.test(c.nodeValue ?? ''));
+  // 1 steht in alten Dateien für Kleuker, das durch Chen ersetzt wurde.
+  const notation: Notation = chen || nv === 1 ? 1 : nv === 2 ? 2 : 0;
+  const d: Diagram = { name: txt(kid(head, 'name')), description: txt(kid(head, 'description')), notation, ...(at(view, 'constraints') === 'minmax' ? { minmax: true } : {}), nodes: [], edges: [], rules: [] };
 
   // IDs sind im Original für Knoten und direkte Spezialisierungen eindeutig; Kanten bekommen neue.
   let max = 0;
@@ -207,10 +212,17 @@ export function fromXml(xml: string): Loaded {
   const add = (n: DNode) => { if (n.id < 0 || d.nodes.some((x) => x.id === n.id)) throw new EerFormatError('id'); d.nodes.push(n); };
   const attrRefs: [owner: number, attr: number][] = [];
   const refs = (e: Element, owner: number) => kids(kid(e, 'attributes'), 'attributeRef').forEach((r) => attrRefs.push([owner, id(r, 'idref')]));
-  type Part = { rel: number; entity: number; cardinality: string; total: boolean };
+  type Extra = { role?: string; min?: number; max?: Max };
+  const extra = (e: Element): Extra => {
+    const role = at(e, 'role'), min = at(e, 'min'), max = at(e, 'max');
+    return { ...(role ? { role } : {}), ...(min !== undefined ? { min: Math.max(0, Math.trunc(num(min))) } : {}), ...(max !== undefined ? { max: max === 'n' ? 'n' as const : Math.max(1, Math.trunc(num(max, 1))) } : {}) };
+  };
+  const pred = (e: Element) => { const p = at(e, 'predicate'); return p ? { predicate: p } : {}; };
+  type Part = { rel: number; entity: number; cardinality: string; total: boolean; extra: Extra };
   const parts: Part[] = [];
   const direct = new Map<number, { sup?: number; sub?: number; transform: Transform }>();
-  const gens = new Map<number, { sup?: number; subs: number[] }>();
+  const gens = new Map<number, { sup?: number; subs: [number, { predicate?: string }][] }>();
+  const cats = new Map<number, { sub?: number; sups: [number, { predicate?: string }][] }>();
   const directIds = new Set(kids(view, 'specializationEdge').flatMap((e) => { const r = kid(e, 'generalizationRef'); return r ? [id(r, 'idref')] : []; }));
 
   for (const e of kids(model)) {
@@ -228,18 +240,24 @@ export function fromXml(xml: string): Loaded {
       case 'relationship':
         add({ ...base(i), kind: 'relationship', name, description, identifying: flag(e, 'identifying') }); refs(e, i);
         for (const r of kids(kid(e, 'participatingEntities'), 'entityRef'))
-          parts.push({ rel: i, entity: id(r, 'idref'), cardinality: at(r, 'cardinality') ?? '1', total: flag(r, 'total') });
+          parts.push({ rel: i, entity: id(r, 'idref'), cardinality: at(r, 'cardinality') ?? '1', total: flag(r, 'total'), extra: extra(r) });
         break;
       case 'generalization': {
         const t = at(e, 'transform');
         const transform: Transform = t === '1' || t === '2' || t === '3' || t === '4' ? t : 'auto';
         const s = kid(kid(e, 'superEntity'), 'entityRef');
-        const sup = s && id(s, 'idref'), subs = kids(kid(e, 'subEntities'), 'entityRef').map((x) => id(x, 'idref'));
-        if (directIds.has(i)) direct.set(i, { sup, sub: subs[0], transform });
+        const sup = s && id(s, 'idref'), subs = kids(kid(e, 'subEntities'), 'entityRef').map((x): [number, { predicate?: string }] => [id(x, 'idref'), pred(x)]);
+        if (directIds.has(i)) direct.set(i, { sup, sub: subs[0]?.[0], transform });
         else {
-          add({ ...base(i), kind: 'generalization', disjoint: at(e, 'type') !== 'overlapping', total: flag(e, 'total'), transform });
+          add({ ...base(i), kind: 'generalization', disjoint: at(e, 'type') !== 'overlapping', total: flag(e, 'total'), transform, ...(at(e, 'attribute') !== undefined ? { attribute: id(e, 'attribute') } : {}) });
           gens.set(i, { sup, subs });
         }
+        break;
+      }
+      case 'category': {
+        add({ ...base(i), kind: 'category', total: flag(e, 'total'), sharedKey: flag(e, 'sharedKey') });
+        const s = kid(kid(e, 'subEntity'), 'entityRef');
+        cats.set(i, { sub: s && id(s, 'idref'), sups: kids(kid(e, 'superEntities'), 'entityRef').map((x) => [id(x, 'idref'), pred(x)]) });
       }
     }
   }
@@ -286,16 +304,27 @@ export function fromXml(xml: string): Loaded {
   const viewRel = kids(view, 'relationshipEdge').map((e) => {
     const [from, to] = ends(e), ks = [from, to];
     const pick = (k: string) => ks.map(nodeOf).find((x) => x !== undefined && kind.get(x) === k);
-    return { from, to, rel: pick('relationship'), entity: pick('entity'), card: txt(kid(kid(e, 'label'), 'text')) || '1', total: flag(e, 'total'), used: false };
+    return { from, to, rel: pick('relationship'), entity: pick('entity'), card: txt(kid(kid(e, 'label'), 'text')) || '1', total: flag(e, 'total'), extra: extra(e), used: false };
   });
   for (const p of parts) {
     if (kind.get(p.entity) !== 'entity') continue;
     const c = viewRel.filter((v) => !v.used && v.rel === p.rel && v.entity === p.entity);
-    const v = c.find((x) => x.card === p.cardinality && x.total === p.total) ?? c[0];
+    const v = c.find((x) => x.card === p.cardinality && x.total === p.total && x.extra.role === p.extra.role) ?? c[0];
     if (v) v.used = true;
-    d.edges.push({ id: fresh(), kind: 'relationshipEdge', from: v?.from ?? { node: p.entity }, to: v?.to ?? { node: p.rel }, cardinality: p.cardinality, total: p.total });
+    d.edges.push({ id: fresh(), kind: 'relationshipEdge', from: v?.from ?? { node: p.entity }, to: v?.to ?? { node: p.rel }, cardinality: p.cardinality, total: p.total, ...p.extra });
   }
-  for (const v of viewRel) if (!v.used) d.edges.push({ id: fresh(), kind: 'relationshipEdge', from: v.from, to: v.to, cardinality: v.card, total: v.total });
+  for (const v of viewRel) if (!v.used) d.edges.push({ id: fresh(), kind: 'relationshipEdge', from: v.from, to: v.to, cardinality: v.card, total: v.total, ...v.extra });
+
+  const catEnds = new Map(kids(view, 'categoryEdge').map((e) => { const [f, t] = ends(e); return [nodeOf(f), t] as const; }));
+  for (const [i, c] of cats) {
+    const n = d.nodes.find((x) => x.id === i)!, loose = catEnds.get(i);
+    d.edges.push({ id: fresh(), kind: 'categoryEdge', from: { node: i }, to: c.sub !== undefined && kind.get(c.sub) === 'entity' ? { node: c.sub } : loose && 'x' in loose ? loose : { x: n.x + 14, y: n.y + 90 } });
+    for (const [s, p] of c.sups) if (kind.get(s) === 'entity') d.edges.push({ id: fresh(), kind: 'unionEdge', from: { node: i }, to: { node: s }, ...p });
+  }
+  for (const e of kids(view, 'unionEdge')) {
+    const [f, t] = ends(e);
+    if ('node' in f && kind.get(f.node) === 'category' && !('node' in t)) d.edges.push({ id: fresh(), kind: 'unionEdge', from: f, to: t, ...pred(e) });
+  }
 
   const genEnds = new Map(kids(view, 'generalizationEdge').map((e) => { const [f, t] = ends(e); return [nodeOf(f), t] as const; }));
   for (const [i, g] of gens) {
@@ -303,8 +332,8 @@ export function fromXml(xml: string): Loaded {
     const to: End = g.sup !== undefined && kind.get(g.sup) === 'entity' ? { node: g.sup } : genEnds.get(i) ?? { x: n.x + 20, y: n.y - 80 };
     d.edges.push({ id: fresh(), kind: 'generalizationEdge', from: { node: i }, to: 'node' in to && g.sup === undefined ? free() : to });
   }
-  for (const [i, g] of gens) for (const s of g.subs) if (kind.get(s) === 'entity')
-    d.edges.push({ id: fresh(), kind: 'specializationEdge', from: { node: i }, to: { node: s }, transform: 'auto' });
+  for (const [i, g] of gens) for (const [s, p] of g.subs) if (kind.get(s) === 'entity')
+    d.edges.push({ id: fresh(), kind: 'specializationEdge', from: { node: i }, to: { node: s }, transform: 'auto', ...p });
   for (const e of kids(view, 'specializationEdge')) {
     const ref = kid(e, 'generalizationRef'), [f, t] = ends(e);
     if (ref) {
@@ -312,16 +341,16 @@ export function fromXml(xml: string): Loaded {
       if (!g) continue;
       // Welches Ende die Superentität ist, legt der Modellteil fest.
       const swap = (g.sup !== undefined && nodeOf(t) === g.sup && nodeOf(f) !== g.sup) || (g.sup === undefined && g.sub !== undefined && nodeOf(f) === g.sub);
-      d.edges.push({ id: i, kind: 'specializationEdge', from: swap ? t : f, to: swap ? f : t, transform: g.transform });
+      d.edges.push({ id: i, kind: 'specializationEdge', from: swap ? t : f, to: swap ? f : t, transform: g.transform, ...pred(e) });
     } else if (!('node' in f) || !('node' in t)) {
-      d.edges.push({ id: fresh(), kind: 'specializationEdge', from: f, to: t, transform: 'auto' });
+      d.edges.push({ id: fresh(), kind: 'specializationEdge', from: f, to: t, transform: 'auto', ...pred(e) });
     }
   }
-  if (notation === 1) fromKleuker(d);
+  if (nv === 1) fromKleuker(d);
   return { diagram: d, zoom: Math.min(4, Math.max(0.26, num(at(view, 'scaleSize'), 50) / 50)) };
 }
 
-/** Kleuker-Kürzel (1, C, N, X) auf Elmasri/Navathe-Semantik abbilden. */
+/** Ältere Dateien: Kleuker-Kürzel (1, C, N, X) auf Elmasri/Navathe-Semantik abbilden. */
 function fromKleuker(d: Diagram) {
   const ix = new Index(d);
   const marks = new Map(d.edges.flatMap((e) => (e.kind === 'relationshipEdge' ? [[e.id, e.cardinality.toUpperCase()] as const] : [])));

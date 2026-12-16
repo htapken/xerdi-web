@@ -1,5 +1,5 @@
 import { tr } from '../i18n';
-import { Index, kleukerLabel, setKleuker } from '../model/ops';
+import { Index, setRange } from '../model/ops';
 import type { AttributeNode, GeneralizationNode, Notation, RelationshipEdge, Transform } from '../model/types';
 import type { Pt } from '../render/geometry';
 import * as act from '../state/actions';
@@ -24,6 +24,7 @@ export const toolItems = (p?: Pt): MenuItem[] => {
     { label: tr('Attribut', 'Attribute'), keys: 'A', run: p ? () => act.addAttribute(undefined, p) : useTool('attribute') },
     { label: tr('Generalisierung', 'Generalization'), keys: 'G', run: p ? () => act.addGeneralization(undefined, p) : useTool('generalization') },
     { label: tr('Spezialisierungskante', 'Specialization edge'), keys: 'S', run: useTool('specializationEdge') },
+    { label: tr('Kategorie (Union-Typ)', 'Category (union type)'), keys: 'U', run: p ? () => act.addCategory(undefined, p) : useTool('category') },
   ];
 };
 const notations = (): MenuItem[] => ([0, 1, 2] as Notation[]).map((n) => ({ label: notationName(n), checked: current().diagram.notation === n, run: () => act.setNotation(n) }));
@@ -72,12 +73,13 @@ export function menus() {
       ];
     } },
     { label: 'Transformation', items: (): MenuItem[] => [
-      { label: tr('Generalisierung umwandeln', 'Convert generalization'), keys: 'F8', disabled: act.selectedGeneralization() === undefined, run: act.transformSingle },
-      { label: tr('Alle Generalisierungen umwandeln', 'Convert all generalizations'), keys: 'F7', run: act.transformAll },
+      { label: tr('Generalisierung oder Kategorie umwandeln', 'Convert generalization or category'), keys: 'F8', disabled: act.selectedGeneralization() === undefined, run: act.transformSingle },
+      { label: tr('Alle Generalisierungen und Kategorien umwandeln', 'Convert all generalizations and categories'), keys: 'F7', run: act.transformAll },
       { label: tr('SQL-Skript erzeugen …', 'Generate SQL script…'), keys: 'F9', run: () => set({ dialog: 'sql' }) },
     ] },
     { label: tr('Diagramm', 'Diagram'), items: (): MenuItem[] => [
       { label: tr('Notation', 'Notation'), items: notations() },
+      { label: tr('(min,max) statt Kardinalität', '(min,max) instead of cardinality'), checked: !!current().diagram.minmax, disabled: current().diagram.notation !== 0, run: act.toggleMinmax },
       { label: tr('Business-Rules …', 'Business rules…'), keys: keys('Mod+B'), run: () => set({ dialog: 'rules' }) },
       { label: tr('Diagramm prüfen', 'Validate diagram'), keys: 'F4', run: () => { setSettings({ panel: true }); set({ panelTab: 'check' }); } },
       { label: tr('Automatisch prüfen', 'Validate automatically'), checked: get().settings.autoValidate, run: () => setSettings({ autoValidate: !get().settings.autoValidate }) },
@@ -140,10 +142,14 @@ export function contextMenu(p: Pt): MenuItem[] {
     out.push(t(tr('Disjunkt', 'Disjoint'), n.disjoint, (x) => { x.disjoint = true; }), t(tr('Überlappend', 'Overlapping'), !n.disjoint, (x) => { x.disjoint = false; }), t('Total', n.total, (x) => { x.total = !x.total; }),
       { label: tr('Umwandlungsoption', 'Conversion option'), items: transforms(n.transform, (v) => act.editNode(id, (x) => { if (x.kind === 'generalization') x.transform = v; })) },
       { label: tr('Jetzt umwandeln', 'Convert now'), keys: 'F8', run: act.transformSingle });
+  } else if (n?.kind === 'category') {
+    out.push({ label: 'Total', checked: n.total, run: () => act.editNode(id, (x) => { if (x.kind === 'category') x.total = !x.total; }) }, { label: tr('Jetzt umwandeln', 'Convert now'), keys: 'F8', run: act.transformSingle });
+  } else if (e?.kind === 'relationshipEdge' && doc.diagram.minmax && doc.diagram.notation === 0) {
+    const r = ix.range(e);
+    for (const [min, max] of [[0, 1], [1, 1], [0, 'n'], [1, 'n']] as const) out.push({ label: `(${min},${max === 'n' ? 'N' : max})`, checked: r.min === min && r.max === max, run: () => edit((d) => setRange(d, id, min, max)) });
   } else if (e?.kind === 'relationshipEdge') {
     const E = (fn: (x: RelationshipEdge) => void) => () => edit((d) => { const x = d.edges.find((y) => y.id === id); if (x?.kind === 'relationshipEdge') fn(x); });
-    if (doc.diagram.notation === 1) for (const c of ['1', 'C', 'N', 'NC'] as const) out.push({ label: c, checked: kleukerLabel(ix, e) === c, run: () => edit((d) => setKleuker(d, id, c)) });
-    else {
+    {
       for (const c of ['1', 'n', 'm']) out.push({ label: c.toUpperCase(), checked: e.cardinality === c, run: E((x) => { x.cardinality = c; }) });
       out.push({ label: tr('Totale Teilnahme', 'Total participation'), checked: e.total, run: E((x) => { x.total = !x.total; }) });
     }
@@ -156,7 +162,7 @@ export function contextMenu(p: Pt): MenuItem[] {
     out.push({ label: tr('Attribute ausblenden', 'Hide attributes'), run: () => act.hideAttributes(owners, true) }, { label: tr('Attribute anzeigen', 'Show attributes'), run: () => act.hideAttributes(owners, false) });
   }
   if (out.length) out.push(SEP);
-  if (n && n.kind !== 'generalization') out.push({ label: tr('Umbenennen', 'Rename'), keys: 'F2', run: act.rename });
+  if (n && 'name' in n) out.push({ label: tr('Umbenennen', 'Rename'), keys: 'F2', run: act.rename });
   out.push({ label: tr('Kopieren', 'Copy'), keys: keys('Mod+C'), run: act.copy }, paste, { label: tr('Als Bild in die Zwischenablage', 'Copy as image'), keys: keys('Mod+Shift+C'), run: act.copyImage }, { label: tr('Entfernen', 'Delete'), keys: keys('Del'), run: act.del });
   return out;
 }
@@ -216,6 +222,6 @@ export function shortcut(e: KeyboardEvent): boolean {
     case 'ArrowDown': return go(() => (s || !current().selection.length ? act.pan(0, by) : act.nudge(0, e.altKey ? 1 : 5)));
   }
   if (mod || e.altKey) return false;
-  const tool = ({ v: 'select', h: 'hand', e: 'entity', r: 'relationship', k: 'relationshipEdge', a: 'attribute', g: 'generalization', s: 'specializationEdge' } as Record<string, Tool>)[k];
+  const tool = ({ v: 'select', h: 'hand', e: 'entity', r: 'relationship', k: 'relationshipEdge', a: 'attribute', g: 'generalization', s: 'specializationEdge', u: 'category' } as Record<string, Tool>)[k];
   return tool ? go(() => set({ tool: tool === 'relationshipEdge' && current().diagram.notation === 2 ? 'relationship' : tool })) : false;
 }

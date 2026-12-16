@@ -1,8 +1,8 @@
 import type { AnchorFn } from '../io/xml';
 import { domainLabel } from '../model/datatypes';
-import { Index, kleukerLabel, nodeOf } from '../model/ops';
+import { Index, nodeOf } from '../model/ops';
 import type { DEdge, Diagram, DNode, EdgeKind, NodeKind, Notation } from '../model/types';
-import { centre, corners, exit, grow, union, type Box, type Pt, type Shape } from './geometry';
+import { centre, corners, crosses, exit, grow, overlaps, union, type Box, type Pt, type Shape } from './geometry';
 import { FONT, textWidth } from './metrics';
 
 /** 'ink'/'paper' folgen dem Farbschema, alles andere sind feste Farben. */
@@ -19,7 +19,11 @@ export interface NodeItem {
   /** In der Krähenfuß-Notation sind Attribute Zeilen ihres Besitzers und nicht einzeln verschiebbar. */
   rowOf?: number;
 }
-export interface EdgeItem { id: number; kind: EdgeKind; a: Pt; b: Pt; mid: Pt; prims: Prim[]; box: Box }
+export interface EdgeItem { id: number; kind: EdgeKind; a: Pt; b: Pt; mid: Pt; prims: Prim[]; box: Box;
+  /** Fläche der Kardinalität, wenn sie neben der Linie steht (zum Anklicken) */
+  label?: Box;
+  /** Flächen von Rollenname, Prädikat und definierendem Attribut */
+  notes?: Box[] }
 export interface Scene { nodes: NodeItem[]; edges: EdgeItem[]; node: Map<number, NodeItem>; edge: Map<number, EdgeItem>; bounds?: Box }
 
 const K = 0.5522847498;
@@ -48,7 +52,7 @@ export function classicSize(n: DNode): { w: number; h: number; shape: Shape } {
     case 'entity': return { w: Math.max(50, tw + 30) + (n.weak ? 10 : 0), h: 41, shape: 'rect' };
     case 'attribute': return { w: Math.max(40, tw + 30) + (n.multivalued ? 10 : 0), h: n.multivalued ? 41 : 31, shape: 'ellipse' };
     case 'relationship': return { w: Math.max(80, tw * 1.35 + 46) + (n.identifying ? 16 : 0), h: n.identifying ? 62 : 52, shape: 'rhombus' };
-    case 'generalization': return { w: 28, h: 28, shape: 'ellipse' };
+    case 'generalization': case 'category': return { w: 28, h: 28, shape: 'ellipse' };
   }
 }
 
@@ -66,7 +70,7 @@ export interface SceneOptions { hidden?: ReadonlySet<number>; notation?: Notatio
 export function buildScene(d: Diagram, { hidden = new Set(), notation = d.notation }: SceneOptions = {}): Scene {
   const ix = new Index(d);
   const nodes: NodeItem[] = [], node = new Map<number, NodeItem>();
-  const crow = notation === 2, kleuker = notation === 1;
+  const crow = notation === 2, chen = notation === 1, minmax = notation === 0 && !!d.minmax;
   const push = (i: NodeItem) => { nodes.push(i); node.set(i.id, i); };
 
   const table = (n: DNode & { name: string }, rows: Row[], x: number, y: number, centreX: number, rounded: boolean) => {
@@ -124,9 +128,15 @@ export function buildScene(d: Diagram, { hidden = new Set(), notation = d.notati
         break;
       }
       case 'generalization': {
-        if (!crow && !kleuker) { simple([path(ellipse(box), ink, paper), text(n.disjoint ? 'd' : 'o', c.x, c.y + 4, ink)]); break; }
-        const b = kleuker ? { x: c.x - 25, y: c.y - 20, w: 50, h: 38 } : { x: c.x - 19, y: c.y - 17, w: 38, h: 32 };
-        push({ id: n.id, kind: n.kind, box: b, shape: 'triangle', prims: [path(poly(corners(b, 'triangle')), ink, paper), text(kleuker ? 'is-a' : n.disjoint ? 'd' : 'o', c.x, b.y + b.h - 6, ink, { size: 11 })] });
+        if (!crow && !chen) { simple([path(ellipse(box), ink, paper), text(n.disjoint ? 'd' : 'o', c.x, c.y + 4, ink)]); break; }
+        const b = chen ? { x: c.x - 25, y: c.y - 20, w: 50, h: 38 } : { x: c.x - 19, y: c.y - 17, w: 38, h: 32 };
+        push({ id: n.id, kind: n.kind, box: b, shape: 'triangle', prims: [path(poly(corners(b, 'triangle')), ink, paper), text(chen ? 'is-a' : n.disjoint ? 'd' : 'o', c.x, b.y + b.h - 6, ink, { size: 11 })] });
+        break;
+      }
+      case 'category': {
+        // ∪ als Linie, weil das Zeichen in den Standardschriften von PDF und EPS fehlt
+        const r = 4.5, y = c.y + 1, k = r * K;
+        simple([path(ellipse(box), ink, paper), path([['M', c.x - r, c.y - 6], ['L', c.x - r, y], ['C', c.x - r, y + k, c.x - k, y + r, c.x, y + r], ['C', c.x + k, y + r, c.x + r, y + k, c.x + r, y], ['L', c.x + r, c.y - 6]], ink, 'none', 1.4)]);
       }
     }
   }
@@ -137,11 +147,15 @@ export function buildScene(d: Diagram, { hidden = new Set(), notation = d.notati
   const keyOf = (e: DEdge) => { const a = nodeOf(e.from), b = nodeOf(e.to); return a === undefined || b === undefined ? undefined : a < b ? `${a}-${b}` : `${b}-${a}`; };
   for (const e of d.edges) { const k = keyOf(e); if (k) groups.set(k, [...(groups.get(k) ?? []), e]); }
 
+  // Beschriftungen, die sich nach allen übrigen Elementen richten, folgen zum Schluss.
+  const later: (() => void)[] = [], taken: Box[] = [];
+
   for (const e of d.edges) {
     const f = nodeOf(e.from), t = nodeOf(e.to);
     if ((f !== undefined && !node.has(f)) || (t !== undefined && !node.has(t))) continue;
     const A = f !== undefined ? node.get(f)! : undefined, B = t !== undefined ? node.get(t)! : undefined;
     if (A?.rowOf !== undefined || (e.kind === 'attributeEdge' && B?.rowOf !== undefined)) continue;
+    let outward = 0, label: Box | undefined;
     let a = A ? centre(A.box) : (e.from as Pt), b = B ? centre(B.box) : (e.to as Pt);
     if (A?.shape === 'triangle') a = { x: a.x, y: a.y + A.box.h * 0.12 };
     if (B?.shape === 'triangle') b = { x: b.x, y: b.y + B.box.h * 0.12 };
@@ -151,6 +165,7 @@ export function buildScene(d: Diagram, { hidden = new Set(), notation = d.notati
       const i = group.indexOf(e) - (group.length - 1) / 2, flip = f! < t! ? 1 : -1;
       const len = Math.hypot(b.x - a.x, b.y - a.y) || 1, nx = (-(b.y - a.y) / len) * flip, ny = ((b.x - a.x) / len) * flip;
       const room = (it: NodeItem | undefined) => (it ? Math.min(it.box.w, it.box.h) * 0.36 : 99);
+      outward = i * flip;
       const off = (it: NodeItem | undefined) => { const s = Math.min(crow ? 26 : 22, (room(it) * 2) / group.length); return { x: nx * i * s, y: ny * i * s }; };
       const oa = off(A), ob = off(B);
       a = { x: a.x + oa.x, y: a.y + oa.y }; b = { x: b.x + ob.x, y: b.y + ob.y };
@@ -163,6 +178,35 @@ export function buildScene(d: Diagram, { hidden = new Set(), notation = d.notati
     const prims: Prim[] = [];
     const single = (dash?: number[]) => prims.push(path(line(p, q), 'ink', 'none', 1, dash));
     const double = () => prims.push(path(line(at(p, 0, 2), at(q, 0, 2))), path(line(at(p, 0, -2), at(q, 0, -2))));
+
+    /** Schreibt einen Text neben die Linie, möglichst nahe am Ende `near` und ohne andere Elemente zu berühren. */
+    const note = (value: string | undefined, near: 'a' | 'b' | 'mid') => {
+      if (!value) return;
+      later.push(() => {
+        const size = 11, w = textWidth(value, size), h = size * 0.72, reach = Math.abs(v.x) * w / 2 + Math.abs(v.y) * h / 2 + 5;
+        const way = outward ? Math.sign(outward) : v.y - v.x * 0.3 < 0 ? 1 : -1;
+        const blocked = [...nodes.filter((n) => n.rowOf === undefined).map((n) => n.box), ...taken];
+        const around = (o: Pt): Box => ({ x: o.x - w / 2 - 2, y: o.y - h / 2 - 2, w: w + 4, h: h + 4 });
+        const steps = Array.from({ length: Math.max(1, Math.floor(len / 4)) }, (_, i) => i * 4 + 2);
+        const along = near === 'a' ? steps : near === 'b' ? steps.map((s) => len - s) : [...steps].sort((x, y) => Math.abs(x - len / 2) - Math.abs(y - len / 2));
+        const spots = [1, 2, 3, 4, 5].flatMap((far) => (outward ? [way] : [way, -way]).flatMap((s) => along.map((l) => at(p, l, s * (reach + (far - 1) * (h + 6))))));
+        const free = spots.filter((o) => !blocked.some((b) => overlaps(b, around(o))));
+        const c = free.find((o) => !edges.some((x) => crosses(around(o), x.a, x.b))) ?? free[0] ?? at(mid, 0, way * reach), box = around(c), item = edge.get(e.id)!;
+        taken.push(box);
+        item.prims.push(text(value, c.x, c.y + h / 2, 'ink', { size }));
+        item.notes = [...(item.notes ?? []), box];
+        item.box = union([item.box, box])!;
+      });
+    };
+    const arc = () => {
+      // ⊂-Bogen, zur Superentität geöffnet
+      const c = at(mid, 0), R = 8, leg = -8, k = R * K;
+      const s1 = at(c, leg, R), m1 = at(c, 0, R), e1 = at(c, R), m2 = at(c, 0, -R), s2 = at(c, leg, -R);
+      const c1 = at(c, k, R), c2 = at(c, R, k), c3 = at(c, R, -k), c4 = at(c, k, -R);
+      prims.push(path([['M', s1.x, s1.y], ['L', m1.x, m1.y], ['C', c1.x, c1.y, c2.x, c2.y, e1.x, e1.y], ['C', c3.x, c3.y, c4.x, c4.y, m2.x, m2.y], ['L', s2.x, s2.y]], 'ink', 'none', 1.2));
+      taken.push({ x: c.x - 9, y: c.y - 9, w: 18, h: 18 });
+    };
+    const entityEnd = (): 'a' | 'b' => (f !== undefined && ix.kind(f) === 'entity' ? 'a' : 'b');
 
     switch (e.kind) {
       case 'attributeEdge': single(); break;
@@ -178,38 +222,72 @@ export function buildScene(d: Diagram, { hidden = new Set(), notation = d.notati
             const k = at(o, s * 19);
             if (e.total) prims.push(path(line(at(o, s * 16, 6), at(o, s * 16, -6)), 'ink', 'none', 1.3));
             else prims.push(path(ellipse({ x: k.x - 5, y: k.y - 5, w: 10, h: 10 }), 'ink', 'paper', 1.2));
+            taken.push({ x: Math.min(o.x, k.x) - 7, y: Math.min(o.y, k.y) - 7, w: Math.abs(o.x - k.x) + 14, h: Math.abs(o.y - k.y) + 14 });
           }
+          note(e.role, entityEnd());
           break;
         }
-        if (e.total && !kleuker) double(); else single();
-        const label = kleuker ? kleukerLabel(ix, e) : e.cardinality.toUpperCase();
-        const r = label.length > 1 ? 12 : 9.5;
-        prims.push(path(ellipse({ x: mid.x - r, y: mid.y - 9.5, w: 2 * r, h: 19 }), 'ink', 'paper'), text(label, mid.x, mid.y + 4, 'ink', { size: 11 }));
+        const atEntity = chen || minmax, range = ix.range(e);
+        if (e.total && !atEntity) double(); else single();
+        // 1, M oder N ohne Rahmen neben der Linie: bei Elmasri/Navathe an der Raute, bei Chen an der Entität.
+        // (min,max) steht an der Entität und ersetzt auch die Doppellinie.
+        const value = minmax ? `(${range.min},${String(range.max).toUpperCase()})` : e.cardinality.toUpperCase(), size = 13, w = textWidth(value, size), h = size * 0.72;
+        const rel = ix.relationshipOfEdge(e), ent = ix.entityOfEdge(e), at0 = atEntity ? ent : rel, atStart = at0 !== undefined && at0 === f;
+        const side = Math.abs(v.x) * w / 2 + Math.abs(v.y) * h / 2 + 4 + (e.total && !atEntity ? 2 : 0);
+        // Bei parallelen Kanten zeigt die Kardinalität nach außen, sonst nach oben (bei senkrechten Linien nach rechts).
+        const way = outward ? Math.sign(outward) : v.y - v.x * 0.3 < 0 ? 1 : -1;
+        const near = at0 !== undefined ? node.get(at0)! : undefined, opposite = at0 === undefined ? undefined : atStart ? B : A;
+        // So weit abrücken, bis die Schrift das Element nicht mehr berührt, höchstens bis zur Linienmitte.
+        const touches = (b: Box, n = near) => {
+          if (!n) return false;
+          const m = centre(n.box), dx = Math.max(0, b.x - m.x, m.x - b.x - b.w) / (n.box.w / 2), dy = Math.max(0, b.y - m.y, m.y - b.y - b.h) / (n.box.h / 2);
+          return n.shape === 'rhombus' ? dx + dy < 1 : Math.max(dx, dy) < 1;
+        };
+        const place = (along: number, extra = 0) => { const s = way * (side + extra); return at0 === undefined ? at(mid, 0, s) : atStart ? at(p, along, s) : at(q, -along, s); };
+        const around = (o: Pt): Box => ({ x: o.x - w / 2 - 3, y: o.y - h / 2 - 3, w: w + 6, h: h + 6 });
+        let along = Math.min(14, len / 2), c = place(along);
+        while (along < len / 2 && touches(around(c))) { along = Math.min(len / 2, along + 2); c = place(along); }
+        // Ist die Kante dafür zu kurz, weicht die Schrift zur Seite aus.
+        for (let extra = 2; extra < 60 && (touches(around(c)) || touches(around(c), opposite)); extra += 2) c = place(along, extra);
+        label = around(c);
+        taken.push(label);
+        prims.push(text(value, c.x, c.y + h / 2, 'ink', { size }));
+        note(e.role, entityEnd());
         break;
       }
       case 'generalizationEdge': {
         const g = f !== undefined ? d.nodes.find((n) => n.id === f) : undefined;
-        if (g?.kind === 'generalization' && g.total) double(); else single();
+        if (g?.kind === 'generalization' && g.total && !chen) double(); else single();
+        if (g?.kind === 'generalization') note(ix.definingAttribute(g)?.name, 'mid');
+        break;
+      }
+      case 'categoryEdge': {
+        const g = f !== undefined ? d.nodes.find((n) => n.id === f) : undefined;
+        if (g?.kind === 'category' && g.total && !chen) double(); else single();
+        arc();
+        break;
+      }
+      case 'unionEdge': {
+        single();
+        note(e.predicate, 'b');
         break;
       }
       case 'specializationEdge': {
         single();
-        if (kleuker && ix.isDirect(e)) {
+        if (chen && ix.isDirect(e)) {
           // Dreieck mit der Spitze zur Superentität
           const tip = at(mid, -15), l = at(mid, 13, 19), r = at(mid, 13, -19), c = at(mid, 5);
           prims.push(path(poly([tip, l, r]), 'ink', 'paper'), text('is-a', c.x, c.y + 3.5, 'ink', { size: 9 }));
-        } else if (!kleuker) {
-          // ⊂-Bogen, zur Superentität geöffnet
-          const c = at(mid, 0), R = 7, k = R * K * 1.02;
-          const s1 = at(c, -6, R), m1 = at(c, 0, R), e1 = at(c, R), m2 = at(c, 0, -R), s2 = at(c, -6, -R);
-          const c1 = at(c, k, R), c2 = at(c, R, k), c3 = at(c, R, -k), c4 = at(c, k, -R);
-          prims.push(path([['M', s1.x, s1.y], ['L', m1.x, m1.y], ['C', c1.x, c1.y, c2.x, c2.y, e1.x, e1.y], ['C', c3.x, c3.y, c4.x, c4.y, m2.x, m2.y], ['L', s2.x, s2.y]], 'ink', 'none', 1.2));
-        }
+          taken.push({ x: mid.x - 19, y: mid.y - 19, w: 38, h: 38 });
+        } else if (!chen) arc();
+        note(e.predicate, 'b');
       }
     }
-    const item: EdgeItem = { id: e.id, kind: e.kind, a: p, b: q, mid, prims, box: grow({ x: Math.min(p.x, q.x), y: Math.min(p.y, q.y), w: Math.abs(p.x - q.x), h: Math.abs(p.y - q.y) }, 10) };
+    const item: EdgeItem = { id: e.id, kind: e.kind, a: p, b: q, mid, prims, box: grow({ x: Math.min(p.x, q.x), y: Math.min(p.y, q.y), w: Math.abs(p.x - q.x), h: Math.abs(p.y - q.y) }, 10), ...(label ? { label } : {}) };
+    if (label) item.box = union([item.box, label])!;
     edges.push(item); edge.set(e.id, item);
   }
+  for (const f of later) f();
   const bounds = union([...nodes.map((n) => (n.kind === 'relationship' && crow && n.label ? union([n.box, n.label])! : n.box)), ...edges.map((e) => e.box)]);
   return { nodes, edges, node, edge, bounds };
 }

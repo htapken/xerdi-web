@@ -1,7 +1,7 @@
 import { download, pickFiles, saveDoc } from '../io/files';
 import { EerFormatError, fromBytes, safeName } from '../io/xml';
 import { tr } from '../i18n';
-import { Index, emptyDiagram, extract, insert, makeEdge, makeNode, nextId, nodeOf, nonBinary, remove, switchDirection } from '../model/ops';
+import { Index, emptyDiagram, extract, insert, makeEdge, makeNode, nextId, nodeOf, remove, switchDirection } from '../model/ops';
 import type { Diagram, DNode, End, Notation } from '../model/types';
 import { centre, grow, overlaps, union, type Box, type Pt } from '../render/geometry';
 import { buildScene, classicSize, type Scene } from '../render/scene';
@@ -84,8 +84,26 @@ export function addGeneralization(sup: number | undefined, p: Pt) {
   });
   done(id, false);
 }
+/** Die angeklickte Entität wird Kategorie; die Superentitäten folgen mit der Spezialisierungskante. */
+export function addCategory(sub: number | undefined, p: Pt) {
+  const doc = current(), o = sub !== undefined ? sceneOf(doc).node.get(sub)?.box : undefined;
+  if (sub !== undefined && new Index(doc.diagram).spotOf(sub) !== undefined) return toast(tr('Diese Entität ist bereits eine Kategorie.', 'This entity is already a category.'));
+  let id = 0;
+  edit((d) => {
+    id = nextId(d);
+    const c = o && Math.hypot(p.x - centre(o).x, p.y - centre(o).y) < Math.max(o.w, o.h) / 2 + 20 ? { x: centre(o).x, y: o.y - 60 } : p;
+    d.nodes.push(place(makeNode('category', id, 0, 0, names()), c));
+    d.edges.push(makeEdge('categoryEdge', id + 1, { node: id }, sub !== undefined ? { node: sub } : { x: c.x, y: c.y + 70 }));
+  });
+  done(id, false);
+}
 export function addSpecialization(from: End, to: End) {
   let id = 0;
+  const ix = new Index(current().diagram), spot = [from, to].find((e) => ix.kind(nodeOf(e)) === 'category');
+  if (spot) {
+    edit((d) => { id = nextId(d); d.edges.push(makeEdge('unionEdge', id, spot, spot === from ? to : from)); });
+    return done(id, false);
+  }
   edit((d) => { id = nextId(d); d.edges.push(makeEdge('specializationEdge', id, from, to, get().settings.transform)); });
   done(id, false);
 }
@@ -100,7 +118,12 @@ export function connect(a: End, b: End) {
       d.nodes.push(place(makeNode('relationship', id, 0, 0, names()), self ? { x: p.x + 190, y: p.y } : { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }));
       d.edges.push(makeEdge('relationshipEdge', id + 1, { node: id }, a), makeEdge('relationshipEdge', id + 2, { node: id }, b));
       rename = true;
-    } else d.edges.push(makeEdge('relationshipEdge', id, a, b));
+    } else {
+      d.edges.push(makeEdge('relationshipEdge', id, a, b));
+      // Ein zuvor gesetztes Maximum der ersten Teilnahme legt die Kardinalität der zweiten fest.
+      const e = d.edges.at(-1)!, p = e.kind === 'relationshipEdge' ? new Index(d).partner(e) : undefined;
+      if (e.kind === 'relationshipEdge' && p?.max !== undefined) e.cardinality = p.max === 1 ? '1' : 'n';
+    }
   });
   done(id, rename);
 }
@@ -200,7 +223,7 @@ export function del() {
   const at = centreOf(doc);
   edit((d) => remove(d, doc.selection, at));
 }
-export const rename = () => { const s = current().selection, n = current().diagram.nodes.find((x) => x.id === s[0]); if (n && n.kind !== 'generalization') set({ renaming: n.id }); };
+export const rename = () => { const s = current().selection, n = current().diagram.nodes.find((x) => x.id === s[0]); if (n && 'name' in n) set({ renaming: n.id }); };
 export const selectAll = () => { const s = sceneOf(current()); select([...s.nodes.map((n) => n.id), ...s.edges.map((e) => e.id)]); };
 export const invertSelection = () => { const doc = current(), s = sceneOf(doc), x = new Set(doc.selection); select([...s.nodes, ...s.edges].map((i) => i.id).filter((i) => !x.has(i))); };
 export function selectAttributes(id: number) {
@@ -241,22 +264,22 @@ export function move(d: Diagram, ids: Set<number>, dx: number, dy: number) {
 export const selectedGeneralization = (doc = current()): number | undefined => {
   const ix = new Index(doc.diagram);
   for (const i of doc.selection) {
-    if (ix.kind(i) === 'generalization') return i;
+    if (ix.kind(i) === 'generalization' || ix.kind(i) === 'category') return i;
     const e = doc.diagram.edges.find((x) => x.id === i);
     if (e?.kind === 'specializationEdge') return ix.isDirect(e) ? i : nodeOf(e.from);
-    if (e?.kind === 'generalizationEdge') return nodeOf(e.from);
+    if (e?.kind === 'generalizationEdge' || e?.kind === 'categoryEdge' || e?.kind === 'unionEdge') return nodeOf(e.from);
   }
   return undefined;
 };
 export function transformSingle() {
-  const id = selectedGeneralization();
-  if (id === undefined) return toast(tr('Bitte zuerst eine Generalisierung auswählen.', 'Select a generalization first.'));
+  const id = selectedGeneralization(), category = id !== undefined && new Index(current().diagram).kind(id) === 'category';
+  if (id === undefined) return toast(tr('Bitte zuerst eine Generalisierung oder Kategorie auswählen.', 'Select a generalization or category first.'));
   edit((d) => Object.assign(d, eliminateGeneralizations(d, id)));
-  toast(tr('Generalisierung umgewandelt.', 'Generalization converted.'));
+  toast(category ? tr('Kategorie umgewandelt.', 'Category converted.') : tr('Generalisierung umgewandelt.', 'Generalization converted.'));
 }
 export function transformAll() {
   const doc = current();
-  if (!hasGeneralizations(doc.diagram)) return toast(tr('Das Diagramm enthält keine Generalisierungen.', 'The diagram contains no generalizations.'));
+  if (!hasGeneralizations(doc.diagram)) return toast(tr('Das Diagramm enthält keine Generalisierungen oder Kategorien.', 'The diagram contains no generalizations or categories.'));
   const d = eliminateGeneralizations(doc.diagram);
   d.name = `${doc.diagram.name} (ER)`;
   openDoc(newDoc(d, { saved: undefined, view: doc.view, hidden: doc.hidden }));
@@ -267,16 +290,10 @@ export function transformAll() {
 export function setNotation(n: Notation) {
   const doc = current();
   if (doc.diagram.notation === n) return;
-  if (n === 1) {
-    const bad = nonBinary(doc.diagram);
-    if (bad.length) {
-      select(bad.map((r) => r.id));
-      return toast(tr(`Die Kleuker-Notation kennt nur binäre Beziehungen. Bitte zuerst ändern: ${bad.map((r) => r.name).join(', ')}`, `Kleuker notation only supports binary relationships. Please change first: ${bad.map((r) => r.name).join(', ')}`), 'error');
-    }
-  }
   edit((d) => { d.notation = n; });
   set({ tool: 'select', renaming: undefined });
 }
+export const toggleMinmax = () => edit((d) => { if (d.minmax) delete d.minmax; else d.minmax = true; });
 export const switchSpecialization = (id: number) => edit((d) => { switchDirection(d, id); });
 
 export function zoomTo(z: number, at: Pt = { x: viewport.w / 2, y: viewport.h / 2 }) {

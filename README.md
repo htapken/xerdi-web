@@ -4,24 +4,30 @@
 
 ![Beispieldiagramm in Elmasri/Navathe-Notation](docs/beispiel-elmasri.svg)
 
+Kategorie, Rollennamen, (min,max) und Prädikate:
+
+![Beispieldiagramm mit Kategorie](docs/beispiel-kategorie.svg)
+
 ## Funktionen
 
 **Modellieren**
 - Starke und schwache Entitäten, binäre, rekursive und n-stellige Beziehungen, identifizierende Beziehungen
 - Einfache, zusammengesetzte, mehrwertige und abgeleitete Attribute, Primärschlüssel, partielle Schlüssel und Schlüsselkandidaten
-- Generalisierung und Spezialisierung, disjunkt oder überlappend, total oder partiell
+- Generalisierung und Spezialisierung, disjunkt oder überlappend, total oder partiell, mit Prädikaten und definierendem Attribut
+- Kategorien (Union-Typen), total oder partiell
+- Rollennamen und wahlweise (min,max) statt Kardinalität
 - Domänen mit 12 Datentypen, Wertebereich, Muster, Aufzählung, Default-Wert und NOT NULL
-- Notationen Elmasri/Navathe, Kleuker und Krähenfuß, jederzeit umschaltbar
+- Notationen Elmasri/Navathe (beim Start immer aktiv), Chen und Krähenfuß, jederzeit umschaltbar
 - Fortlaufende Strukturprüfung, Business-Rules, Farben, Übersichtskarte, Rückgängig und Wiederherstellen
 
 **Überführen**
 - EER → ER mit den vier Optionen nach Elmasri/Navathe, einzeln oder für alle Generalisierungen
-- ER → relationales Schema in sieben Schritten, jeder Zwischenstand ist einsehbar
-- SQL für PostgreSQL, MySQL/MariaDB, SQLite, Oracle und SQL Server, dazu die neun Dialekte des ursprünglichen XERDi
+- ER → relationales Schema in sieben Schritten, jeder Zwischenstand ist einsehbar; Kategorien nach Schritt 9 des Lehrbuchs
+- SQL für PostgreSQL, MySQL/MariaDB, Oracle, SQL Server und SQLite
 - Skript kopieren, speichern oder direkt in eine Datenbank schreiben (siehe unten)
 
 **Austauschen**
-- Liest und schreibt die `.eer`-Dateien des ursprünglichen XERDi, komprimiert oder als XML
+- Öffnet die `.eer`-Dateien des ursprünglichen XERDi und speichert komprimiert oder als XML. Dateien mit den neuen Elementen kann das ursprüngliche Programm nicht verwenden.
 - Bilder als PNG, JPG, SVG, EPS und PDF, Dokumentation als HTML und PDF
 - Oberfläche auf Deutsch und Englisch, hell und dunkel
 

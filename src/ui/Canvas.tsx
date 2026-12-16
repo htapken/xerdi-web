@@ -1,7 +1,7 @@
 import { ArrowLeftRight, Link2, Trash2 } from 'lucide-react';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { tr } from '../i18n';
-import { Index, canDock, dock, kleukerLabel, makeEdge, nodeOf, setKleuker } from '../model/ops';
+import { Index, canDock, dock, makeEdge, nodeOf, setRange } from '../model/ops';
 import type { DEdge, End, EndKey } from '../model/types';
 import { validate } from '../model/validate';
 import { between, centre, corners, grow, inside, overlaps, segmentDistance, type Box, type Pt } from '../render/geometry';
@@ -28,7 +28,7 @@ const outline = (n: NodeItem, m: number): string => {
   return 'M' + corners(r, n.shape).map((p) => `${p.x} ${p.y}`).join('L') + 'Z';
 };
 
-type LinkTool = 'attribute' | 'relationshipEdge' | 'generalization' | 'specializationEdge';
+type LinkTool = 'attribute' | 'relationshipEdge' | 'generalization' | 'specializationEdge' | 'category';
 interface Link { tool: LinkTool; from: End; at: Pt; pos: Pt; valid: Set<number>; target?: number; sticky?: boolean; keep: boolean }
 type Gesture =
   | { k: 'pan'; last: Pt }
@@ -40,19 +40,19 @@ type Gesture =
   | { k: 'pinch' };
 
 const linkOf = (t: Tool, crow: boolean): LinkTool | undefined =>
-  t === 'attribute' || t === 'relationshipEdge' || t === 'generalization' || t === 'specializationEdge' ? t : t === 'relationship' && crow ? 'relationshipEdge' : undefined;
+  t === 'attribute' || t === 'relationshipEdge' || t === 'generalization' || t === 'specializationEdge' || t === 'category' ? t : t === 'relationship' && crow ? 'relationshipEdge' : undefined;
 let gestureId = 0;
 
 function sources(ix: Index, t: LinkTool): Set<number> {
-  const ok = { attribute: ['entity', 'relationship', 'attribute'], relationshipEdge: ['entity', 'relationship'], generalization: ['entity'], specializationEdge: ['entity', 'generalization'] }[t];
-  return new Set(ix.d.nodes.filter((n) => ok.includes(n.kind)).map((n) => n.id));
+  const ok = { attribute: ['entity', 'relationship', 'attribute'], relationshipEdge: ['entity', 'relationship'], generalization: ['entity'], specializationEdge: ['entity', 'generalization', 'category'], category: ['entity'] }[t];
+  return new Set(ix.d.nodes.filter((n) => ok.includes(n.kind) && (t !== 'category' || ix.spotOf(n.id) === undefined)).map((n) => n.id));
 }
 function targets(ix: Index, t: LinkTool, from: End): Set<number> {
-  if (t === 'attribute' || t === 'generalization') return new Set();
+  if (t === 'attribute' || t === 'generalization' || t === 'category') return new Set();
   const kind = ix.kind(nodeOf(from));
   if (t === 'relationshipEdge') return new Set(ix.d.nodes.filter((n) => (n.kind === 'entity' && kind !== undefined) || (n.kind === 'relationship' && kind !== 'relationship') || (n.kind === 'entity' && !kind)).map((n) => n.id));
-  const e = makeEdge('specializationEdge', -1, from, { x: 0, y: 0 });
-  return new Set(ix.d.nodes.filter((n) => canDock(ix, e, 'to', n.id)).map((n) => n.id));
+  const loose = { x: 0, y: 0 }, src = nodeOf(from), e = makeEdge(kind === 'category' ? 'unionEdge' : 'specializationEdge', -1, from, loose);
+  return new Set(ix.d.nodes.filter((n) => (n.kind === 'category' ? kind === 'entity' && canDock(ix, makeEdge('unionEdge', -1, { node: n.id }, loose), 'to', src!) : canDock(ix, e, 'to', n.id))).map((n) => n.id));
 }
 
 export function Canvas({ onMenu }: { onMenu: (at: Pt, items: MenuItem[]) => void }) {
@@ -105,9 +105,10 @@ export function Canvas({ onMenu }: { onMenu: (at: Pt, items: MenuItem[]) => void
     }
     return undefined;
   };
+  const boxDistance = (p: Pt, b: Box) => Math.hypot(Math.max(b.x - p.x, 0, p.x - b.x - b.w), Math.max(b.y - p.y, 0, p.y - b.y - b.h));
   const hitEdge = (p: Pt, tol: number): EdgeItem | undefined => {
     let best: EdgeItem | undefined, d = tol;
-    for (const e of scene.edges) { const x = Math.min(segmentDistance(p, e.a, e.b), Math.hypot(p.x - e.mid.x, p.y - e.mid.y) - 8); if (x < d) { d = x; best = e; } }
+    for (const e of scene.edges) { const x = Math.min(segmentDistance(p, e.a, e.b), e.label ? boxDistance(p, e.label) : Math.hypot(p.x - e.mid.x, p.y - e.mid.y) - 8, ...(e.notes ?? []).map((b) => boxDistance(p, b))); if (x < d) { d = x; best = e; } }
     return best;
   };
   const handleAt = (p: Pt): { e: DEdge; end: EndKey } | undefined => {
@@ -125,6 +126,7 @@ export function Canvas({ onMenu }: { onMenu: (at: Pt, items: MenuItem[]) => void
     setLink(undefined);
     if (l.tool === 'attribute') act.addAttribute(src, moved || src === undefined ? p : undefined);
     else if (l.tool === 'generalization') act.addGeneralization(src, p);
+    else if (l.tool === 'category') act.addCategory(src, p);
     else if (l.tool === 'specializationEdge') act.addSpecialization(l.from, target !== undefined ? { node: target } : p);
     else if (crow && (target === undefined || src === undefined)) { if (src === undefined) return; return act.connect(l.from, p); }
     else act.connect(l.from, target !== undefined ? { node: target } : p);
@@ -260,7 +262,7 @@ export function Canvas({ onMenu }: { onMenu: (at: Pt, items: MenuItem[]) => void
         const l = linkRef.current;
         if (!l) break;
         if (q.moved || l.sticky) finishLink(l, p, true);
-        else if (l.tool === 'attribute' || l.tool === 'generalization') finishLink(l, p, false);
+        else if (l.tool === 'attribute' || l.tool === 'generalization' || l.tool === 'category') finishLink(l, p, false);
         else if (nodeOf(l.from) !== undefined) setLink({ ...l, sticky: true });
         else setLink(undefined);
         break;
@@ -279,12 +281,18 @@ export function Canvas({ onMenu }: { onMenu: (at: Pt, items: MenuItem[]) => void
     if ((e.target as HTMLElement).closest('.overlay') || tool !== 'select') return;
     const p = world(local(e)), n = hitNode(p), id = n?.id ?? hitEdge(p, 7 / view.zoom)?.id;
     if (id === undefined) return;
-    if (n && n.kind !== 'generalization') { set({ renaming: id }); return; }
-    if (n) { act.editNode(id, (x) => { if (x.kind === 'generalization') x.disjoint = !x.disjoint; }); return; }
+    if (n && n.kind !== 'generalization' && n.kind !== 'category') { set({ renaming: id }); return; }
+    if (n) { act.editNode(id, (x) => { if (x.kind === 'generalization') x.disjoint = !x.disjoint; else if (x.kind === 'category') x.total = !x.total; }); return; }
     edit((d) => {
       const x = d.edges.find((y) => y.id === id);
       if (x?.kind !== 'relationshipEdge') return;
-      if (d.notation === 1) { const o = ['1', 'C', 'N', 'NC'] as const; setKleuker(d, id, o[(o.indexOf(kleukerLabel(new Index(d), x)) + 1) % 4]); } else x.cardinality = { 1: 'n', n: 'm' }[x.cardinality] ?? '1';
+      if (d.minmax && d.notation === 0) {
+        // (0,1) → (1,1) → (0,N) → (1,N)
+        const r = ix.range(x), [min, max] = r.max === 1 ? (r.min ? [0, 'n' as const] : [1, 1]) : r.min ? [0, 1] : [1, 'n' as const];
+        setRange(d, x.id, min, max);
+        return;
+      }
+      x.cardinality = { 1: 'n', n: 'm' }[x.cardinality] ?? '1';
     });
   };
 
@@ -294,7 +302,7 @@ export function Canvas({ onMenu }: { onMenu: (at: Pt, items: MenuItem[]) => void
   const worst = useMemo(() => { const m = new Map<number, { severity: number; text: string }>(); for (const x of problems) { const o = m.get(x.id), t = problemText(x.code); m.set(x.id, { severity: o?.severity ?? x.severity, text: o ? `${o.text}\n${t}` : t }); } return m; }, [problems, settings.lang]); // eslint-disable-line
   const visible = { x: view.x, y: view.y, w: size.w / view.zoom, h: size.h / view.zoom }, shown = (b: Box) => overlaps(grow(visible, 40), b);
   const valid = link?.valid ?? dockTo?.valid, target = link?.target ?? dockTo?.target;
-  const dim = (id: number) => valid !== undefined && link?.tool !== 'attribute' && link?.tool !== 'generalization' && !valid.has(id) && !(link && nodeOf(link.from) === id);
+  const dim = (id: number) => valid !== undefined && link?.tool !== 'attribute' && link?.tool !== 'generalization' && link?.tool !== 'category' && !valid.has(id) && !(link && nodeOf(link.from) === id);
   const sole = selection.length === 1 ? selection[0] : undefined;
   const cursor = tool === 'hand' || space ? 'grab' : tool !== 'select' || link ? 'crosshair' : hover !== undefined ? 'pointer' : 'default';
 
@@ -378,7 +386,7 @@ function Rename({ id, box }: { id: number; box: Box }) {
 
 // ---------------------------------------------------------------- Schnellaktionen am ausgewählten Element
 function QuickBar({ id, scene, ix, begin, width }: { id: number; scene: Scene; ix: Index; begin: (id: number, t: LinkTool) => void; width: number }) {
-  const view = useDoc((d) => d.view), notation = useDoc((d) => d.diagram.notation);
+  const view = useDoc((d) => d.view);
   const n = ix.nodes.get(id), e = ix.d.edges.find((x) => x.id === id), item = scene.node.get(id), ei = scene.edge.get(id);
   const b = item?.box ?? ei?.box;
   if (!b) return null;
@@ -393,6 +401,10 @@ function QuickBar({ id, scene, ix, begin, width }: { id: number; scene: Scene; i
     out.push(B('gen', tr('Generalisierung anlegen (diese Entität ist Superentität)', 'Add generalization (this entity is the super entity)'), <Glyph name="generalization" size={18} />, () => { const o = item!.box; act.addGeneralization(id, centre(o)); }));
     out.push(B('weak', tr('Schwache Entität', 'Weak entity'), <Glyph name="weak" size={18} />, toggle((x) => { if (x.kind === 'entity') x.weak = !x.weak; }), n.weak));
   }
+  if (n?.kind === 'category') {
+    out.push(B('sup', tr('Superentität verbinden', 'Connect super entity'), <Glyph name="specializationEdge" size={18} />, () => begin(id, 'specializationEdge')));
+    out.push(B('tot', tr('Total', 'Total'), <Glyph name="total" size={18} />, toggle((x) => { if (x.kind === 'category') x.total = !x.total; }), n.total));
+  }
   if (n?.kind === 'relationship') out.push(B('ident', tr('Identifizierende Beziehung', 'Identifying relationship'), <Glyph name="identifying" size={18} />, toggle((x) => { if (x.kind === 'relationship') x.identifying = !x.identifying; }), n.identifying));
   if (n?.kind === 'attribute') {
     out.push(B('comp', tr('Komponente hinzufügen', 'Add component'), <Glyph name="attribute" size={18} />, () => act.addAttribute(id)));
@@ -406,11 +418,11 @@ function QuickBar({ id, scene, ix, begin, width }: { id: number; scene: Scene; i
     out.push(B('tot', tr('Total', 'Total'), <Glyph name="total" size={18} />, toggle((x) => { if (x.kind === 'generalization') x.total = !x.total; }), n.total));
   }
   if (e?.kind === 'relationshipEdge') {
-    if (notation === 1) for (const c of ['1', 'C', 'N', 'NC'] as const) out.push(B(c, { 1: tr('Genau eins', 'Exactly one'), C: tr('Höchstens eins', 'At most one'), N: tr('Mindestens eins', 'At least one'), NC: tr('Beliebig viele', 'Any number') }[c], <b className="letter">{c}</b>, () => edit((d) => setKleuker(d, id, c)), kleukerLabel(ix, e) === c));
-    else {
-      for (const c of ['1', 'n', 'm']) out.push(B(c, `${tr('Kardinalität', 'Cardinality')} ${c.toUpperCase()}`, <b className="letter">{c.toUpperCase()}</b>, () => edit((d) => { const x = d.edges.find((y) => y.id === id); if (x?.kind === 'relationshipEdge') x.cardinality = c; }), e.cardinality === c));
-      out.push(B('tot', tr('Totale Teilnahme', 'Total participation'), <Glyph name="total" size={18} />, () => edit((d) => { const x = d.edges.find((y) => y.id === id); if (x?.kind === 'relationshipEdge') x.total = !x.total; }), e.total));
-    }
+    if (ix.d.minmax && ix.d.notation === 0) {
+      const r = ix.range(e);
+      for (const [min, max] of [[0, 1], [1, 1], [0, 'n'], [1, 'n']] as const) { const s = `(${min},${max === 'n' ? 'N' : max})`; out.push(B(s, s, <b className="letter small">{min},{max === 'n' ? 'N' : max}</b>, () => edit((d) => setRange(d, id, min, max)), r.min === min && r.max === max)); }
+    } else for (const c of ['1', 'n', 'm']) out.push(B(c, `${tr('Kardinalität', 'Cardinality')} ${c.toUpperCase()}`, <b className="letter">{c.toUpperCase()}</b>, () => edit((d) => { const x = d.edges.find((y) => y.id === id); if (x?.kind === 'relationshipEdge') x.cardinality = c; }), e.cardinality === c));
+    if (!ix.d.minmax || ix.d.notation !== 0) out.push(B('tot', tr('Totale Teilnahme', 'Total participation'), <Glyph name="total" size={18} />, () => edit((d) => { const x = d.edges.find((y) => y.id === id); if (x?.kind === 'relationshipEdge') x.total = !x.total; }), e.total));
   }
   if (e?.kind === 'specializationEdge' && ix.isDirect(e)) out.push(B('dir', tr('Richtung umkehren', 'Reverse direction'), <ArrowLeftRight size={16} />, () => act.switchSpecialization(id)));
   out.push(B('del', tr('Entfernen', 'Delete'), <Trash2 size={16} />, act.del));

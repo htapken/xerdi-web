@@ -6,7 +6,7 @@ import { Index, nodeOf } from '../src/model/ops';
 import type { Diagram } from '../src/model/types';
 import { eliminateGeneralizations } from '../src/transform/eer2er';
 import { toRelational } from '../src/transform/er2rel';
-import { legacySql, type LegacyDialect } from '../src/transform/sql';
+import { legacySql, type LegacyDialect } from './legacySql';
 
 /**
  * Vergleich mit dem Original: Für jedes Diagramm wurde mit den Java-Klassen und XSLT-Stylesheets

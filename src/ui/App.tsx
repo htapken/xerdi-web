@@ -79,7 +79,7 @@ function Tools() {
     {T('select', tr('Auswählen', 'Select'), 'V', <MousePointer2 size={20} strokeWidth={1.6} />)}{T('hand', tr('Verschieben', 'Pan'), 'H', <Hand size={20} strokeWidth={1.6} />)}<hr />
     {T('entity', tr('Entität', 'Entity'), 'E', <Glyph name="entity" />)}{T('attribute', tr('Attribut', 'Attribute'), 'A', <Glyph name="attribute" />)}
     {T('relationship', tr('Beziehung', 'Relationship'), 'R', <Glyph name={crow ? 'crowRelationship' : 'relationship'} />)}{!crow && T('relationshipEdge', tr('Kante', 'Edge'), 'K', <Glyph name="relationshipEdge" />)}<hr />
-    {T('generalization', tr('Generali­sierung', 'Generali­zation'), 'G', <Glyph name="generalization" />)}{T('specializationEdge', tr('Speziali­sierung', 'Speciali­zation'), 'S', <Glyph name="specializationEdge" />)}
+    {T('generalization', tr('Generali­sierung', 'Generali­zation'), 'G', <Glyph name="generalization" />)}{T('specializationEdge', tr('Speziali­sierung', 'Speciali­zation'), 'S', <Glyph name="specializationEdge" />)}{T('category', tr('Kategorie', 'Category'), 'U', <Glyph name="category" />)}
   </div>;
 }
 
@@ -102,7 +102,8 @@ function Status() {
     relationship: crow ? tr('Von einer Entität zur anderen ziehen', 'Drag from one entity to another') : tr('Auf die Zeichenfläche klicken', 'Click the canvas'),
     relationshipEdge: tr('Von einer Entität zu einer Beziehung oder Entität ziehen', 'Drag from an entity to a relationship or entity'),
     attribute: tr('Entität, Beziehung oder Attribut anklicken', 'Click an entity, relationship or attribute'), generalization: tr('Superentität anklicken', 'Click the super entity'),
-    specializationEdge: tr('Von der Superentität oder dem Generalisierungskreis zur Subentität ziehen', 'Drag from the super entity or generalization circle to the sub entity'),
+    category: tr('Die Entität anklicken, die zur Kategorie wird', 'Click the entity that becomes the category'),
+    specializationEdge: tr('Von der Superentität oder dem Kreis zur Subentität ziehen, bei Kategorien zwischen Superentität und ∪', 'Drag from the super entity or circle to the sub entity; for categories between super entity and ∪'),
   } satisfies Record<Tool, string>)[tool];
   return <footer className="status"><button type="button" className={problems.length ? (bad ? 'bad' : 'warn') : 'ok'} onClick={() => { setSettings({ panel: true }); set({ panelTab: 'check' }); }}>
     {problems.length ? tr(`${problems.length} Hinweis${problems.length > 1 ? 'e' : ''} zur Struktur`, `${problems.length} structure issue${problems.length > 1 ? 's' : ''}`) : tr('Struktur in Ordnung', 'Structure is valid')}</button>

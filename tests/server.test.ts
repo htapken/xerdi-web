@@ -15,8 +15,8 @@ describe('SQL zerlegen', () => {
     expect(splitSql('CREATE TABLE a (x INT);\nCREATE OR REPLACE TRIGGER t BEFORE INSERT ON a BEGIN x := 1; y := 2; END;\n/\nSELECT 1;')).toEqual(['CREATE TABLE a (x INT)', 'CREATE OR REPLACE TRIGGER t BEFORE INSERT ON a BEGIN x := 1; y := 2; END;', 'SELECT 1']);
   });
   test('erzeugte Skripte', () => {
-    for (const id of ['modern:postgresql', 'modern:mysql', 'modern:oracle', 'modern:mssql'] as const) {
-      const parts = splitSql(generate(university(), id).sql, { backslash: id === 'modern:mysql' });
+    for (const id of ['postgresql', 'mysql', 'oracle', 'mssql'] as const) {
+      const parts = splitSql(generate(university(), id).sql, { backslash: id === 'mysql' });
       expect(parts.length).toBeGreaterThan(5);
       for (const p of parts) expect(p).toMatch(/^(CREATE|ALTER|COMMENT)\b/);
     }

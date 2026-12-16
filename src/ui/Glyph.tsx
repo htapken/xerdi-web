@@ -12,10 +12,11 @@ export function Glyph({ name, size = 22 }: { name: Exclude<Tool, 'select' | 'han
     multivalued: <><ellipse cx="12" cy="12" rx="10.5" ry="7.5" /><ellipse cx="12" cy="12" rx="7.3" ry="4.3" /></>,
     derived: <ellipse cx="12" cy="12" rx="9.5" ry="6" strokeDasharray="3 2.6" />,
     key: <><ellipse cx="12" cy="11" rx="9.5" ry="6.5" /><path d="M8 13h8" /></>,
-    relationshipEdge: <><path d="M2 12h6M16 12h6" /><circle cx="12" cy="12" r="4" /><path d="M12.4 14v-4l-1 .8" strokeWidth="1.2" /></>,
+    relationshipEdge: <><path d="M2 17h20" /><path d="M9 13V5l3.2 8V5" transform="translate(1.4 0)" strokeWidth="1.4" /></>,
     crowRelationship: <><path d="M2 12h20" /><path d="M22 7.5 16.5 12l5.5 4.5M6 8.5v7" /></>,
     generalization: <><circle cx="12" cy="9.5" r="4.5" /><path d="M12 5V1.5M9 13l-4 8M15 13l4 8" /></>,
     specializationEdge: <><path d="M12 2v20" /><path d="M7 8v3.5a5 5 0 0 0 10 0V8" /></>,
+    category: <><circle cx="12" cy="12" r="6" /><path d="M9.8 9.2v3a2.2 2.2 0 0 0 4.4 0v-3" strokeWidth="1.3" /><path d="M8.5 7 5 2M15.5 7 19 2M12 18v4.5" /></>,
     total: <path d="M2 10h20M2 14h20" />,
   }[name];
   return <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" {...s}>{body}</svg>;

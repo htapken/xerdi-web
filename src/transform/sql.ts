@@ -1,235 +1,257 @@
 import type { Domain } from '../model/types';
-import type { Action, Column, ForeignKey, Relation, Schema } from './er2rel';
+import type { Column, ForeignKey, Relation, Schema } from './er2rel';
 
-/**
- * SQL-Dialekte des ursprünglichen XERDi. Die Ausgabe entspricht zeichengenau den XSLT-Stylesheets
- * des Originals (siehe tests/parity.test.ts), auch dort, wo heutige Systeme mehr könnten.
- * Für aktuelle Datenbanken gibt es die Dialekte in sqlModern.ts.
- */
+/** delimited: alle Bezeichner in Anführungszeichen setzen */
 export interface SqlOptions { delimited?: boolean }
+/** Dezimalstellen einer vorzeichenbehafteten Ganzzahl mit p Bit */
+export const digits = (p: number) => Math.ceil(Math.log(2 ** (p - 1)) / Math.log(10));
 
-interface Ctx { q: (id: string) => string; lit: (s: string) => string; schema: Schema }
-interface Spec {
-  type: (d: Domain) => string;
-  /** Text anstelle der Auto-Nummerierung, inklusive führendem Leerzeichen */
-  auto: string;
-  onDelete: (a: Action) => string;
-  onUpdate: (a: Action) => string;
-  columnComment?: (c: Ctx, s: string) => string;
-  afterTable?: (c: Ctx, r: Relation) => string;
-  tableOptions?: (c: Ctx, r: Relation) => string;
-  afterForeignKey?: (c: Ctx, cols: string) => string;
-  footer?: (s: Schema) => string;
-  post?: (sql: string) => string;
-}
+export type DialectId = 'postgresql' | 'mysql' | 'sqlite' | 'oracle' | 'mssql';
+
+const RESERVED = new Set(`ACCESS ADD ALL ALTER ANALYSE ANALYZE AND ANY ARRAY AS ASC ASYMMETRIC AUDIT AUTHORIZATION AUTOINCREMENT BACKUP BEFORE BEGIN BETWEEN
+BIGINT BINARY BLOB BOTH BREAK BROWSE BULK BY CALL CASCADE CASE CAST CHANGE CHAR CHARACTER CHECK CHECKPOINT CLOSE CLUSTER CLUSTERED COALESCE COLLATE COLUMN
+COMMENT COMMIT COMPRESS COMPUTE CONDITION CONNECT CONSTRAINT CONTAINS CONTINUE CONVERT CREATE CROSS CUBE CURRENT CURRENT_DATE CURRENT_ROLE CURRENT_TIME
+CURRENT_TIMESTAMP CURRENT_USER CURSOR DATABASE DATABASES DATE DBCC DEALLOCATE DEC DECIMAL DECLARE DEFAULT DEFERRABLE DELAYED DELETE DENY DESC DESCRIBE
+DETERMINISTIC DISK DISTINCT DISTRIBUTED DIV DO DOUBLE DROP DUAL DUMP EACH ELSE ELSEIF EMPTY ENCLOSED END ERRLVL ESCAPE ESCAPED EXCEPT EXCLUSIVE EXEC EXECUTE
+EXISTS EXIT EXPLAIN EXTERNAL FALSE FETCH FILE FILLFACTOR FIRST_VALUE FLOAT FOR FORCE FOREIGN FREETEXT FREEZE FROM FULL FULLTEXT FUNCTION GENERATED GET GLOB
+GOTO GRANT GROUP GROUPING GROUPS HAVING HOLDLOCK IDENTIFIED IDENTITY IDENTITYCOL IF IGNORE ILIKE IMMEDIATE IN INCREMENT INDEX INDEXED INFILE INITIAL INITIALLY
+INNER INOUT INSERT INSTEAD INT INTEGER INTERSECT INTERVAL INTO IS ISNULL ITERATE JOIN KEY KEYS KILL LAG LATERAL LEAD LEADING LEAVE LEFT LEVEL LIKE LIMIT LINEAR
+LINENO LINES LOAD LOCALTIME LOCALTIMESTAMP LOCK LONG LONGBLOB LONGTEXT LOOP MATCH MAXEXTENTS MERGE MINUS MLSLABEL MOD MODE MODIFIES MODIFY NATIONAL NATURAL
+NOAUDIT NOCHECK NOCOMPRESS NONCLUSTERED NOT NOTNULL NOWAIT NTILE NULL NULLIF NUMBER NUMERIC OF OFF OFFLINE OFFSET OFFSETS ON ONLINE ONLY OPEN OPTIMIZE OPTION
+OR ORDER OUT OUTER OUTFILE OVER OVERLAPS PARTITION PCTFREE PERCENT PIVOT PLACING PLAN PRAGMA PRECISION PRIMARY PRINT PRIOR PROC PROCEDURE PUBLIC PURGE RAISE
+RAISERROR RANGE RANK RAW READ READS READTEXT REAL RECONFIGURE RECURSIVE REFERENCES REGEXP RELEASE RENAME REPEAT REPLACE REPLICATION REQUIRE RESOURCE RESTORE
+RESTRICT RETURN RETURNING REVERT REVOKE RIGHT RLIKE ROLLBACK ROW ROWCOUNT ROWGUIDCOL ROWID ROWNUM ROWS RULE SAVE SCHEMA SCHEMAS SELECT SENSITIVE SEPARATOR
+SESSION SESSION_USER SET SETUSER SHARE SHOW SHUTDOWN SIGNAL SIMILAR SIZE SMALLINT SOME SPATIAL SPECIFIC SQL SSL START STARTING STATISTICS STORED STRAIGHT_JOIN
+SUCCESSFUL SYMMETRIC SYNONYM SYSDATE SYSTEM SYSTEM_USER TABLE TABLESAMPLE TEMP TEMPORARY TERMINATED TEXTSIZE THEN TO TOP TRAILING TRAN TRANSACTION TRIGGER TRUE
+TRUNCATE TRY_CONVERT UID UNDO UNION UNIQUE UNLOCK UNPIVOT UNSIGNED UPDATE UPDATETEXT USAGE USE USER USING VACUUM VALIDATE VALUES VARBINARY VARCHAR VARCHAR2
+VARIADIC VARYING VERBOSE VIEW VIRTUAL WAITFOR WHEN WHENEVER WHERE WHILE WINDOW WITH WITHIN WRITE WRITETEXT XOR ZEROFILL`.split(/\s+/));
 
 const N = (d: Domain, p: string) => Number(d.params[p] ?? 0);
 const B = (d: Domain, p: string) => d.params[p] === true;
-const clamp = (lo: number, v: number, hi = Infinity) => Math.max(lo, Math.min(hi, v));
-/** Dezimalstellen, die eine vorzeichenbehaftete Ganzzahl mit p Bit benötigt */
-export const digits = (p: number) => Math.ceil(Math.log(2 ** (p - 1)) / Math.log(10));
-const nat = (d: Domain) => (B(d, 'national') ? 'N' : '');
-const tz = (d: Domain) => (B(d, 'withTimezone') ? ' WITH TIME ZONE' : '');
-
-const ACTION: Record<Action, string> = { cascade: 'CASCADE', setNull: 'SET NULL', noAction: 'NO ACTION' };
-const onDel = (m: Partial<Record<Action, Action>> = {}) => (a: Action) => ` ON DELETE ${ACTION[m[a] ?? a]}`;
-const onUpd = (m: Partial<Record<Action, Action>> = {}) => (a: Action) => ` ON UPDATE ${ACTION[m[a] ?? a]}`;
-
-function iso(d: Domain): string {
-  switch (d.datatype) {
-    case 'char': return `${nat(d)}CHAR(${clamp(1, N(d, 'length'))})`;
-    case 'varchar': return `${nat(d)}CHAR VARYING(${clamp(1, N(d, 'length'))})`;
-    case 'integer': return 'INT';
-    case 'decimal': return `DECIMAL(${clamp(1, N(d, 'totalDigits'))},${clamp(0, N(d, 'fractionDigits'), N(d, 'totalDigits'))})`;
-    case 'float': return `FLOAT(${clamp(1, N(d, 'precision'))})`;
-    case 'date': return 'DATE';
-    case 'time': return `TIME(${clamp(0, N(d, 'fractionDigits'))})${tz(d)}`;
-    case 'timestamp': return `TIMESTAMP(${clamp(0, N(d, 'fractionDigits'))})${tz(d)}`;
-    case 'yearMonthInterval': return 'INTERVAL YEAR TO MONTH';
-    case 'dayTimeInterval': return `INTERVAL DAY TO SECOND(${clamp(0, N(d, 'fractionDigits'))})`;
-    case 'boolean': return 'BOOLEAN';
-    case 'binary': return `BLOB(${clamp(1, N(d, 'size'))})`;
-  }
-}
-
-const mysqlInt = (d: Domain, max: number) => {
+const clamp = (lo: number, v: number, hi: number) => Math.max(lo, Math.min(hi, v));
+const sized = (t: string, n: number, max: number, big: string) => (n <= max ? `${t}(${Math.max(1, n)})` : big);
+const decimal = (t: string, d: Domain, maxP: number, maxS = maxP) => {
+  const p = clamp(1, N(d, 'totalDigits'), maxP);
+  return `${t}(${p},${clamp(0, N(d, 'fractionDigits'), Math.min(maxS, p))})`;
+};
+const ints = (d: Domain, names: [number, string][], wide: string, max: number) => {
   const p = N(d, 'precision');
-  return p <= 8 ? 'TINYINT' : p <= 16 ? 'SMALLINT' : p <= 24 ? 'MEDIUMINT' : p <= 32 ? 'INT' : p <= 64 ? 'BIGINT' : `DECIMAL(${clamp(1, digits(p), max)})`;
+  return names.find(([b]) => p <= b)?.[1] ?? `${wide}(${clamp(1, digits(p), max)})`;
 };
-const mysqlDecimal = (d: Domain, max: number) =>
-  `DECIMAL(${clamp(1, N(d, 'totalDigits'), max)},${clamp(0, N(d, 'fractionDigits'), Math.min(30, N(d, 'totalDigits') - 1))})`;
-const lob = (n: number, kind: string) => (n <= 65535 ? kind : n <= 16777215 ? `MEDIUM${kind}` : `LONG${kind}`);
 
-function mysql50(d: Domain): string {
-  switch (d.datatype) {
-    case 'char': case 'varchar': {
-      const l = N(d, 'length');
-      return l <= 255 ? `${nat(d)}CHAR${d.datatype === 'varchar' ? ' VARYING' : ''}(${clamp(0, l)})` : lob(l, 'TEXT');
+const TYPES: Record<DialectId, (d: Domain) => string> = {
+  postgresql(d) {
+    const f = Math.min(6, N(d, 'fractionDigits')), tz = B(d, 'withTimezone') ? ' WITH TIME ZONE' : '';
+    switch (d.datatype) {
+      case 'char': return sized('CHAR', N(d, 'length'), 10485760, 'TEXT');
+      case 'varchar': return sized('VARCHAR', N(d, 'length'), 10485760, 'TEXT');
+      case 'integer': return ints(d, [[16, 'SMALLINT'], [32, 'INTEGER'], [64, 'BIGINT']], 'NUMERIC', 1000);
+      case 'decimal': return decimal('NUMERIC', d, 1000);
+      case 'float': return N(d, 'precision') <= 24 ? 'REAL' : 'DOUBLE PRECISION';
+      case 'date': return 'DATE';
+      case 'time': return `TIME(${f})${tz}`;
+      case 'timestamp': return `TIMESTAMP(${f})${tz}`;
+      case 'yearMonthInterval': return 'INTERVAL YEAR TO MONTH';
+      case 'dayTimeInterval': return `INTERVAL DAY TO SECOND(${f})`;
+      case 'boolean': return 'BOOLEAN';
+      case 'binary': return 'BYTEA';
     }
-    case 'integer': return mysqlInt(d, 64);
-    case 'decimal': return mysqlDecimal(d, 64);
-    case 'float': return N(d, 'precision') <= 24 ? 'FLOAT' : 'DOUBLE';
-    case 'date': return 'DATE';
-    case 'time': return 'TIME';
-    case 'timestamp': return 'DATETIME';
-    case 'yearMonthInterval': return 'INT';
-    case 'dayTimeInterval': return 'TIME';
-    case 'boolean': return 'BOOLEAN';
-    case 'binary': return N(d, 'size') <= 255 ? `VARBINARY(${clamp(0, N(d, 'size'))})` : lob(N(d, 'size'), 'BLOB');
-  }
-}
-const mysql41 = (d: Domain) =>
-  d.datatype === 'integer' ? mysqlInt(d, 254) : d.datatype === 'decimal' ? mysqlDecimal(d, 253) : d.datatype === 'binary' ? lob(N(d, 'size'), 'BLOB') : mysql50(d);
-
-function oracle(d: Domain): string {
-  switch (d.datatype) {
-    case 'char': return nat(d) + (N(d, 'length') <= 1000 ? `CHAR(${clamp(1, N(d, 'length'))} CHAR)` : 'CLOB');
-    case 'varchar': return nat(d) + (N(d, 'length') <= 2000 ? `VARCHAR2(${clamp(1, N(d, 'length'))} CHAR)` : 'CLOB');
-    case 'integer': return `NUMBER(${clamp(1, digits(N(d, 'precision')), 38)})`;
-    case 'decimal': return `NUMBER(${clamp(1, N(d, 'totalDigits'), 38)},${clamp(-84, N(d, 'fractionDigits'), 127)})`;
-    case 'float': return `FLOAT(${clamp(1, N(d, 'precision'), 126)})`;
-    case 'date': return 'DATE';
-    case 'time': case 'timestamp': return `TIMESTAMP(${clamp(0, N(d, 'fractionDigits'), 9)})${tz(d)}`;
-    case 'yearMonthInterval': return 'INTERVAL YEAR TO MONTH';
-    case 'dayTimeInterval': return `INTERVAL DAY TO SECOND(${clamp(0, N(d, 'fractionDigits'), 9)})`;
-    case 'boolean': return 'NUMBER(1)';
-    case 'binary': return N(d, 'size') <= 2000 ? `RAW(${clamp(1, N(d, 'size'))})` : 'BLOB';
-  }
-}
-
-function db2(d: Domain): string {
-  const l = N(d, 'length');
-  const big = (type: string, max: number, logged: number) => `${type}(${Math.min(max, l)})${l > logged ? ' NOT LOGGED' : ''}`;
-  const chars = (type: string, max: number, gType: string, gMax: number) => (B(d, 'national')
-    ? (l <= gMax ? `${gType}(${clamp(1, l)})` : big('DBCLOB', 1073741823, 536870912))
-    : (l <= max ? `${type}(${clamp(1, l)})` : big('CLOB', 2147483647, 1073741824)));
-  switch (d.datatype) {
-    case 'char': return chars('CHAR', 254, 'GRAPHIC', 127);
-    case 'varchar': return chars('VARCHAR', 32672, 'VARGRAPHIC', 16336);
-    case 'integer': { const p = N(d, 'precision'); return p <= 16 ? 'SMALLINT' : p <= 32 ? 'INTEGER' : p <= 64 ? 'BIGINT' : `DECIMAL(${clamp(1, digits(p), 31)})`; }
-    case 'decimal': return `DECIMAL(${clamp(1, N(d, 'totalDigits'), 31)},${clamp(0, N(d, 'fractionDigits'), Math.min(31, N(d, 'totalDigits')))})`;
-    case 'float': return N(d, 'precision') <= 24 ? 'REAL' : 'DOUBLE';
-    case 'date': return 'DATE';
-    case 'time': return 'TIME';
-    case 'timestamp': return 'TIMESTAMP';
-    case 'yearMonthInterval': case 'dayTimeInterval': return 'INTEGER';
-    case 'boolean': return 'DECIMAL(1)';
-    // Das Original wertet hier einen nicht vorhandenen Parameter aus und landet stets beim Maximum.
-    case 'binary': return 'BLOB(2147483647)';
-  }
-}
-
-const mssql = (is2000: boolean) => (d: Domain): string => {
-  const l = N(d, 'length'), n = nat(d);
-  switch (d.datatype) {
-    case 'char': return l <= (n ? 4000 : 8000) ? `${n}CHAR(${clamp(1, l)})` : is2000 ? `${n}TEXT` : `${n}VARCHAR(MAX)`;
-    case 'varchar': return l <= 8000 ? `${n}VARCHAR(${clamp(1, l)})` : is2000 ? `${n}TEXT` : `${n}VARCHAR(MAX)`;
-    case 'integer': { const p = N(d, 'precision'); return p <= 16 ? 'SMALLINT' : p <= 32 ? 'INT' : p <= 64 ? 'BIGINT' : `DECIMAL(${clamp(1, digits(p), 38)})`; }
-    case 'decimal': return `DECIMAL(${clamp(1, N(d, 'totalDigits'), 38)},${clamp(0, N(d, 'fractionDigits'), Math.min(38, N(d, 'totalDigits')))})`;
-    case 'float': return N(d, 'precision') <= 24 ? 'REAL' : 'DOUBLE';
-    case 'date': return 'SMALLDATETIME';
-    case 'time': case 'timestamp': return 'DATETIME';
-    case 'yearMonthInterval': case 'dayTimeInterval': return 'INT';
-    case 'boolean': return 'BIT';
-    case 'binary': return is2000 ? 'IMAGE' : 'VARBINARY(MAX)';
-  }
-};
-
-const IDENTITY = ' GENERATED ALWAYS AS IDENTITY (START WITH 1 INCREMENT BY 1)';
-const commentsOn = ({ q, lit }: Ctx, r: Relation) => {
-  const c = [
-    ...(r.comment ? [`COMMENT ON TABLE ${q(r.name)} IS ${lit(r.comment)};`] : []),
-    ...r.columns.filter((x) => x.comment).map((x) => `COMMENT ON COLUMN ${q(r.name)}.${q(x.name)} IS ${lit(x.comment!)};`),
-  ];
-  return c.length ? '\n\n' + c.join('\n') : '';
-};
-const byteNote = (s: Schema) =>
-  s.relations.some((r) => r.columns.some((c) => (c.domain.datatype === 'char' || c.domain.datatype === 'varchar') && !B(c.domain, 'national')))
-    ? '\n\n-- The length of character string columns are specified as the maximum number of bytes in the string.\n-- Depending on the character set this can differ from the number of characters.'
-    : '';
-
-const ISO1999: Spec = {
-  type: iso, auto: ' /* AUTO KEY */', onDelete: onDel(), onUpdate: onUpd(),
-  footer: (s) => (s.relations.some((r) => r.columns.some((c) => c.autoNumber))
-    ? '\n\n-- There should be some auto key columns created. Unfortunately auto key columns are not supported by SQL:1999.' : ''),
-};
-const MYSQL50: Spec = {
-  type: mysql50, auto: ' AUTO_INCREMENT', onDelete: onDel(), onUpdate: onUpd(),
-  columnComment: ({ lit }, s) => ` COMMENT ${lit(s)}`,
-  tableOptions: ({ lit }, r) => ' ENGINE = InnoDB' + (r.comment ? ` COMMENT = ${lit(r.comment)}` : ''),
-  footer: (s) => (s.relations.some((r) => r.columns.some((c) => checks(c.domain)))
-    ? '\n\n-- There were some check constraints created. Unfortunately check constraints are ignored by this version of MySQL.' : ''),
-  post: (sql) => sql.replace(/"/g, '`'),
-};
-
-const SPECS = {
-  'sql-1999': ISO1999,
-  'sql-2003': { ...ISO1999, auto: IDENTITY, footer: undefined },
-  'mysql-4.1': { ...MYSQL50, type: mysql41, afterForeignKey: (_: Ctx, cols: string) => `,\n    ADD INDEX (${cols})` },
-  'mysql-5.0': MYSQL50,
-  'oracle-9i': {
-    type: oracle, auto: ' ',
-    onDelete: (a: Action) => (a === 'noAction' ? ' ' : ` ON DELETE ${ACTION[a]}`), onUpdate: () => '',
-    afterTable: (c: Ctx, r: Relation) => r.columns.filter((x) => x.autoNumber).map((x) => {
-      const seq = c.q(`${r.name}_Sequence`);
-      return `\n\n-- Create an auto key generator for column ${c.q(x.name)}\nCREATE SEQUENCE ${seq} START WITH 1 INCREMENT BY 1;\n` +
-        `CREATE TRIGGER ${c.q(`${r.name}_Trigger`)} BEFORE INSERT ON ${c.q(r.name)} FOR EACH ROW\nBEGIN\n` +
-        `    SELECT ${seq}.NEXTVAL INTO :new.${c.q(x.name)} FROM DUAL;\nEND;\n/`;
-    }).join('') + commentsOn(c, r),
   },
-  'db2-8': { type: db2, auto: IDENTITY, onDelete: onDel(), onUpdate: onUpd({ cascade: 'noAction', setNull: 'noAction' }), afterTable: commentsOn, footer: byteNote },
-  'mssql-2000': { type: mssql(true), auto: ' IDENTITY(1,1)', onDelete: onDel({ setNull: 'noAction' }), onUpdate: onUpd({ setNull: 'noAction' }), footer: byteNote },
-  'mssql-2005': { type: mssql(false), auto: ' IDENTITY(1,1)', onDelete: onDel(), onUpdate: onUpd(), footer: byteNote },
-  'postgres-9.4': ISO1999,
-} satisfies Record<string, Spec>;
+  mysql(d) {
+    const f = Math.min(6, N(d, 'fractionDigits')), n = N(d, 'length'), s = N(d, 'size');
+    // 4 Byte je Zeichen (utf8mb4)
+    const text = n <= 16383 ? 'TEXT' : n <= 4194303 ? 'MEDIUMTEXT' : 'LONGTEXT';
+    switch (d.datatype) {
+      case 'char': return n <= 255 ? `CHAR(${Math.max(1, n)})` : sized('VARCHAR', n, 4000, text);
+      case 'varchar': return sized('VARCHAR', n, 4000, text);
+      case 'integer': return ints(d, [[8, 'TINYINT'], [16, 'SMALLINT'], [24, 'MEDIUMINT'], [32, 'INT'], [64, 'BIGINT']], 'DECIMAL', 65);
+      case 'decimal': return decimal('DECIMAL', d, 65, 30);
+      case 'float': return N(d, 'precision') <= 24 ? 'FLOAT' : 'DOUBLE';
+      case 'date': return 'DATE';
+      case 'time': case 'dayTimeInterval': return `TIME(${f})`;
+      case 'timestamp': return `${B(d, 'withTimezone') ? 'TIMESTAMP' : 'DATETIME'}(${f})`;
+      case 'yearMonthInterval': return 'INT';
+      case 'boolean': return 'BOOLEAN';
+      case 'binary': return sized('VARBINARY', s, 8000, s <= 65535 ? 'BLOB' : s <= 16777215 ? 'MEDIUMBLOB' : 'LONGBLOB');
+    }
+  },
+  sqlite(d) {
+    switch (d.datatype) {
+      case 'char': return `CHAR(${Math.max(1, N(d, 'length'))})`;
+      case 'varchar': return `VARCHAR(${Math.max(1, N(d, 'length'))})`;
+      case 'integer': case 'boolean': case 'yearMonthInterval': return 'INTEGER';
+      case 'decimal': return decimal('DECIMAL', d, 1000);
+      case 'float': return 'REAL';
+      case 'binary': return 'BLOB';
+      default: return 'TEXT';
+    }
+  },
+  oracle(d) {
+    const f = Math.min(9, N(d, 'fractionDigits')), nat = B(d, 'national'), n = N(d, 'length');
+    switch (d.datatype) {
+      case 'char': return nat ? sized('NCHAR', n, 1000, 'NCLOB') : n <= 2000 ? `CHAR(${Math.max(1, n)} CHAR)` : 'CLOB';
+      case 'varchar': return nat ? sized('NVARCHAR2', n, 2000, 'NCLOB') : n <= 4000 ? `VARCHAR2(${Math.max(1, n)} CHAR)` : 'CLOB';
+      case 'integer': return `NUMBER(${clamp(1, digits(N(d, 'precision')), 38)})`;
+      case 'decimal': return decimal('NUMBER', d, 38);
+      case 'float': return `FLOAT(${clamp(1, N(d, 'precision'), 126)})`;
+      case 'date': return 'DATE';
+      case 'time': case 'timestamp': return `TIMESTAMP(${f})${B(d, 'withTimezone') ? ' WITH TIME ZONE' : ''}`;
+      case 'yearMonthInterval': return 'INTERVAL YEAR TO MONTH';
+      case 'dayTimeInterval': return `INTERVAL DAY TO SECOND(${f})`;
+      case 'boolean': return 'NUMBER(1)';
+      case 'binary': return sized('RAW', N(d, 'size'), 2000, 'BLOB');
+    }
+  },
+  mssql(d) {
+    const f = Math.min(7, N(d, 'fractionDigits')), nat = B(d, 'national') ? 'N' : '', max = nat ? 4000 : 8000;
+    switch (d.datatype) {
+      case 'char': return sized(`${nat}CHAR`, N(d, 'length'), max, `${nat}VARCHAR(MAX)`);
+      case 'varchar': return sized(`${nat}VARCHAR`, N(d, 'length'), max, `${nat}VARCHAR(MAX)`);
+      case 'integer': return ints(d, [[16, 'SMALLINT'], [32, 'INT'], [64, 'BIGINT']], 'DECIMAL', 38);
+      case 'decimal': return decimal('DECIMAL', d, 38);
+      case 'float': return N(d, 'precision') <= 24 ? 'REAL' : 'FLOAT(53)';
+      case 'date': return 'DATE';
+      case 'time': return `TIME(${f})`;
+      case 'timestamp': return B(d, 'withTimezone') ? `DATETIMEOFFSET(${f})` : `DATETIME2(${f})`;
+      case 'yearMonthInterval': case 'dayTimeInterval': return 'INT';
+      case 'boolean': return 'BIT';
+      case 'binary': return sized('VARBINARY', N(d, 'size'), 8000, 'VARBINARY(MAX)');
+    }
+  },
+};
 
-export type LegacyDialect = keyof typeof SPECS;
+const NUMERIC = /^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/;
 
-function checks(d: Domain) { return d.minimum !== undefined || d.maximum !== undefined || d.pattern !== undefined || d.enumeration.length > 0; }
+export function toSql(schema: Schema, dialect: DialectId, { delimited = false }: SqlOptions = {}): string {
+  const type = TYPES[dialect];
+  const [open, close] = dialect === 'mysql' ? ['`', '`'] : dialect === 'mssql' ? ['[', ']'] : ['"', '"'];
+  const q = (s: string) => {
+    const name = s.trim() || 'unnamed';
+    return !delimited && /^[A-Za-z][A-Za-z0-9_]*$/.test(name) && !RESERVED.has(name.toUpperCase()) ? name : open + name.split(close).join(close + close) + close;
+  };
+  const str = (s: string) => `'${(dialect === 'mysql' ? s.replace(/\\/g, '\\\\') : s).replace(/'/g, "''")}'`;
+  const line = (s: string) => s.replace(/\s*[\r\n]+\s*/g, ' ');
 
-export function checkText(d: Domain, name: string, lit: (s: string) => string): string {
-  const a = [
-    ...(d.minimum !== undefined ? [`${name} >= ${lit(d.minimum)}`] : []),
-    ...(d.maximum !== undefined ? [`${name} <= ${lit(d.maximum)}`] : []),
-    ...(d.pattern !== undefined ? [`${name} LIKE ${lit(d.pattern)}`] : []),
-  ];
-  if (d.enumeration.length) {
-    const e = d.enumeration.map((v) => `${name} = ${lit(v)}`).join(' OR ');
-    a.push(a.length && d.enumeration.length > 1 ? `(${e})` : e);
-  }
-  return a.join(' AND ');
-}
+  /** Literal passend zum Datentyp der Spalte */
+  const lit = (d: Domain, v: string): string => {
+    const t = v.trim(), unquoted = t.replace(/^'(.*)'$/, '$1');
+    switch (d.datatype) {
+      case 'integer': case 'decimal': case 'float': return NUMERIC.test(unquoted) ? unquoted : str(v);
+      case 'boolean': {
+        const on = /^(true|t|1|yes|y|ja|j|wahr)$/i.test(unquoted), off = /^(false|f|0|no|n|nein|falsch)$/i.test(unquoted);
+        if (!on && !off) return str(v);
+        return dialect === 'postgresql' || dialect === 'mysql' ? String(on).toUpperCase() : on ? '1' : '0';
+      }
+      case 'date': case 'time': case 'timestamp':
+        if (/^(current_date|current_timestamp|current_time|localtimestamp|sysdate)$/i.test(t)) {
+          const k = t.toUpperCase();
+          if (dialect === 'mssql') return d.datatype === 'timestamp' ? 'SYSDATETIME()' : `CAST(SYSDATETIME() AS ${type(d)})`;
+          if (dialect === 'mysql') return d.datatype === 'timestamp' ? `CURRENT_TIMESTAMP(${Math.min(6, N(d, 'fractionDigits'))})` : `(${d.datatype === 'date' ? 'CURRENT_DATE' : 'CURRENT_TIME'})`;
+          return k === 'SYSDATE' && dialect !== 'oracle' ? 'CURRENT_TIMESTAMP' : k;
+        }
+        if (dialect === 'oracle') {
+          if (d.datatype === 'date' && /^\d{4}-\d\d-\d\d$/.test(unquoted)) return `DATE '${unquoted}'`;
+          if (/^\d{4}-\d\d-\d\d[ T]\d\d:\d\d(:\d\d(\.\d+)?)?/.test(unquoted)) return `TIMESTAMP '${unquoted.replace('T', ' ')}'`;
+        }
+        return str(unquoted);
+      case 'yearMonthInterval': case 'dayTimeInterval':
+        if (NUMERIC.test(unquoted) && (type(d) === 'INT' || type(d) === 'INTEGER')) return unquoted;
+        return str(v);
+      default: return str(v);
+    }
+  };
+  const isLob = (d: Domain) => /TEXT|BLOB/.test(type(d));
+  const dflt = (d: Domain, v: string) => (dialect === 'mysql' && isLob(d) ? `(${lit(d, v)})` : lit(d, v));
 
-export function legacySql(schema: Schema, dialect: LegacyDialect, { delimited = false }: SqlOptions = {}): string {
-  const spec: Spec = SPECS[dialect];
-  const q = (s: string) => (delimited || s.includes(' ') ? `"${s}"` : s);
-  const lit = (s: string) => `'${s.replace(/'/g, "''")}'`;
-  const ctx: Ctx = { q, lit, schema };
-  const relById = new Map(schema.relations.map((r) => [r.id, r]));
+  const check = (c: Column): string => {
+    const d = c.domain, n = q(c.name), a: string[] = [];
+    if (d.minimum !== undefined) a.push(`${n} >= ${lit(d, d.minimum)}`);
+    if (d.maximum !== undefined) a.push(`${n} <= ${lit(d, d.maximum)}`);
+    if (d.pattern !== undefined) a.push(`${n} LIKE ${str(d.pattern)}`);
+    if (d.enumeration.length) a.push(`${n} IN (${d.enumeration.map((v) => lit(d, v)).join(', ')})`);
+    if (d.datatype === 'boolean' && (dialect === 'sqlite' || dialect === 'oracle')) a.push(`${n} IN (0, 1)`);
+    return a.length ? ` CHECK (${a.join(' AND ')})` : '';
+  };
+
+  const byId = new Map(schema.relations.map((r) => [r.id, r]));
   const names = (r: Relation, ids: number[]) => ids.map((i) => q(r.columns.find((c) => c.id === i)!.name)).join(', ');
+  const rowid = (r: Relation) => dialect === 'sqlite' && r.primaryKey.length === 1 && !!r.columns.find((c) => c.id === r.primaryKey[0])?.autoNumber;
 
-  const col = (c: Column) => {
-    const check = checks(c.domain) ? ` CHECK (${checkText(c.domain, q(c.name), lit)})` : '';
-    return q(c.name) + ' ' + spec.type(c.domain) + (c.domain.default !== undefined ? ` DEFAULT ${lit(c.domain.default)}` : '') +
-      (c.autoNumber ? spec.auto : '') + (c.comment && spec.columnComment ? spec.columnComment(ctx, c.comment) : '') +
-      (c.domain.notNull ? ' NOT NULL' : '') + check;
+  const column = (r: Relation, c: Column) => {
+    const head = `${q(c.name)} ${type(c.domain)}`;
+    if (c.autoNumber) {
+      if (rowid(r)) return `${q(c.name)} INTEGER PRIMARY KEY AUTOINCREMENT`;
+      return head + { postgresql: ' GENERATED ALWAYS AS IDENTITY', oracle: ' GENERATED ALWAYS AS IDENTITY', mysql: ' NOT NULL AUTO_INCREMENT', mssql: ' IDENTITY(1,1) NOT NULL', sqlite: ' NOT NULL' }[dialect] +
+        (dialect === 'mysql' && c.comment ? ` COMMENT ${str(c.comment)}` : '');
+    }
+    return head + (c.domain.default !== undefined ? ` DEFAULT ${dflt(c.domain, c.domain.default)}` : '') +
+      (c.domain.notNull || r.primaryKey.includes(c.id) ? ' NOT NULL' : '') +
+      (dialect === 'mysql' && c.comment ? ` COMMENT ${str(c.comment)}` : '') + check(c);
   };
-  const table = (r: Relation) => {
-    const lines = [
-      ...r.columns.map(col),
-      r.primaryKey.length ? `PRIMARY KEY (${names(r, r.primaryKey)})` : '/* PRIMARY KEY is needed for this table */',
-      ...r.unique.map((u) => `UNIQUE (${names(r, u)})`),
-    ];
-    return `\n\nCREATE TABLE ${q(r.name)} (\n${lines.map((l) => '    ' + l).join(',\n')}\n)` + (spec.tableOptions?.(ctx, r) ?? '') + ';' + (spec.afterTable?.(ctx, r) ?? '');
+
+  // ---- SQL Server erlaubt je Tabelle nur einen Kaskadenpfad; überzählige werden zu NO ACTION.
+  const children = new Map<number, Set<number>>();
+  const reach = (from: number, next: (n: number) => Iterable<number>) => {
+    const seen = new Set([from]), todo = [from];
+    while (todo.length) for (const n of next(todo.pop()!)) if (!seen.has(n)) { seen.add(n); todo.push(n); }
+    return seen;
   };
-  const foreign = (r: Relation, f: ForeignKey) => {
-    const ref = relById.get(f.references)!, cols = names(r, f.columns);
-    return '\n\n' + (f.columns.length
-      ? `ALTER TABLE ${q(r.name)}\n    ADD FOREIGN KEY (${cols}) REFERENCES ${q(ref.name)} (${names(ref, ref.primaryKey)})${spec.onDelete(f.onDelete)}${spec.onUpdate(f.onUpdate)}`
-      : `-- FOREIGN KEY for table ${q(r.name)} could not be created because referenced table ${q(ref.name)} has no primary key`) +
-      (spec.afterForeignKey?.(ctx, cols) ?? '') + ';';
+  const down = (n: number) => reach(n, (x) => children.get(x) ?? []);
+  const mayCascade = (parent: number, child: number) => {
+    if (dialect !== 'mssql') return true;
+    if (down(child).has(parent)) return false;
+    const below = down(child);
+    const above = reach(parent, (x) => [...children].filter(([, c]) => c.has(x)).map(([p]) => p));
+    if ([...above].some((a) => [...down(a)].some((x) => below.has(x)))) return false;
+    children.set(parent, (children.get(parent) ?? new Set()).add(child));
+    return true;
   };
-  const sql = `-- SQL script for ${q(schema.name)}` + schema.relations.map(table).join('') +
-    schema.relations.flatMap((r) => r.foreignKeys.map((f) => foreign(r, f))).join('') + (spec.footer?.(schema) ?? '');
-  return spec.post ? spec.post(sql) : sql;
+
+  const reference = (r: Relation, f: ForeignKey): { sql?: string; note?: string } => {
+    const ref = byId.get(f.references)!;
+    if (!f.columns.length) return { note: `-- No foreign key from ${line(q(r.name))} to ${line(q(ref.name))}: the referenced table has no primary key.` };
+    let s = `FOREIGN KEY (${names(r, f.columns)}) REFERENCES ${q(ref.name)} (${names(ref, ref.primaryKey)})`, note: string | undefined;
+    if (f.onDelete !== 'noAction') {
+      const act = f.onDelete === 'cascade' ? 'CASCADE' : 'SET NULL';
+      if (mayCascade(ref.id, r.id)) s += ` ON DELETE ${act}`;
+      else note = `-- ON DELETE ${act} is not possible here: SQL Server does not allow cycles or multiple cascade paths.`;
+    }
+    if (dialect === 'postgresql' || dialect === 'mysql' || dialect === 'sqlite') s += ' ON UPDATE CASCADE';
+    return { sql: s, note };
+  };
+
+  const out: string[] = [`-- SQL script for ${line(schema.name)}`];
+  if (dialect === 'sqlite') out.push('PRAGMA foreign_keys = ON;');
+  const later: string[] = [], comments: string[] = [];
+  for (const r of schema.relations) {
+    if (!r.columns.length) { out.push(`-- Table ${line(q(r.name))} was not created because it has no columns.`); continue; }
+    const body = r.columns.map((c) => column(r, c));
+    if (r.primaryKey.length && !rowid(r)) body.push(`PRIMARY KEY (${names(r, r.primaryKey)})`);
+    r.unique.forEach((u, i) => {
+      const open = u.filter((x) => !r.primaryKey.includes(x) && !r.columns.find((c) => c.id === x)!.domain.notNull);
+      // SQL Server behandelt NULL in UNIQUE-Bedingungen wie einen Wert; erst ein gefilterter Index lässt mehrere zu.
+      if (dialect === 'mssql' && open.length) later.push(`CREATE UNIQUE INDEX ${q(`UX_${r.name.slice(0, 110)}_${i + 1}`)} ON ${q(r.name)} (${names(r, u)})\n    WHERE ${open.map((x) => `${names(r, [x])} IS NOT NULL`).join(' AND ')};`);
+      else body.push(`UNIQUE (${names(r, u)})`);
+    });
+    const notes: string[] = [];
+    if (!r.primaryKey.length) notes.push(`-- Note: ${line(q(r.name))} has no primary key.`);
+    for (const f of r.foreignKeys) {
+      const { sql, note } = reference(r, f);
+      if (dialect === 'sqlite') { if (sql) body.push(sql); if (note) notes.push(note); } else later.push((note ? note + '\n' : '') + (sql ? `ALTER TABLE ${q(r.name)}\n    ADD ${sql};` : ''));
+    }
+    const options = dialect === 'mysql' && r.comment ? ` COMMENT = ${str(r.comment)}` : '';
+    out.push((notes.length ? notes.join('\n') + '\n' : '') + `CREATE TABLE ${q(r.name)} (\n${body.map((b) => '    ' + b).join(',\n')}\n)${options};`);
+    const described = r.columns.filter((c) => c.comment);
+    if (dialect === 'postgresql' || dialect === 'oracle') {
+      if (r.comment) comments.push(`COMMENT ON TABLE ${q(r.name)} IS ${str(r.comment)};`);
+      for (const c of described) comments.push(`COMMENT ON COLUMN ${q(r.name)}.${q(c.name)} IS ${str(c.comment!)};`);
+    } else if (dialect === 'mssql') {
+      const prop = (text: string, col?: string) => comments.push(`EXEC sys.sp_addextendedproperty N'MS_Description', N${str(text)}, N'SCHEMA', N'dbo', N'TABLE', N${str(r.name)}${col === undefined ? '' : `, N'COLUMN', N${str(col)}`};`);
+      if (r.comment) prop(r.comment);
+      for (const c of described) prop(c.comment!, c.name);
+    }
+  }
+  out.push(...later.map((s) => s.trim()).filter(Boolean));
+  if (comments.length) out.push(comments.join('\n'));
+  return out.join('\n\n') + '\n';
 }

@@ -2,14 +2,15 @@ import { PGlite } from '@electric-sql/pglite';
 import { DatabaseSync } from 'node:sqlite';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { DIALECTS, generate } from '../src/transform';
-import { randomDiagram } from './random';
+import { randomDiagram, richDiagram } from './random';
 
 const N = Number(process.env.SQL_CASES ?? 60);
-const seeds = Array.from({ length: N }, (_, i) => i + 1);
+const seeds = Array.from({ length: 2 * N }, (_, i) => i + 1);
 
 /** Zufallsdomänen enthalten bewusst unpassende Grenzwerte; für echte Datenbanken werden sie bereinigt. */
 function executable(seed: number) {
-  const d = randomDiagram(seed);
+  // Die zweite Hälfte enthält zusätzlich Rollen, (min,max), Prädikate und Kategorien.
+  const d = seed > N ? richDiagram(seed - N) : randomDiagram(seed);
   for (const n of d.nodes) if (n.kind === 'attribute') {
     const m = n.domain, numeric = ['integer', 'decimal', 'float'].includes(m.datatype);
     if (!numeric) { delete m.minimum; delete m.maximum; delete m.default; if (!['char', 'varchar'].includes(m.datatype)) m.enumeration = []; }
@@ -26,7 +27,7 @@ describe('SQL läuft auf echten Datenbanken', () => {
   for (const strict of [false, true]) for (const autoKeys of [false, true]) {
     test(`PostgreSQL strict=${strict} autoKeys=${autoKeys}`, async () => {
       for (const s of seeds) {
-        const { sql, schema } = generate(executable(s), 'modern:postgresql', { strict, autoKeys }, { delimited: s % 2 === 0 });
+        const { sql, schema } = generate(executable(s), 'postgresql', { strict, autoKeys }, { delimited: s % 2 === 0 });
         await pg.exec('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
         try { await pg.exec(sql); } catch (e) { throw new Error(`Fall ${s}: ${(e as Error).message}\n${sql}`); }
         const r = await pg.query<{ n: number }>("SELECT count(*)::int AS n FROM information_schema.tables WHERE table_schema = 'public'");
@@ -38,7 +39,7 @@ describe('SQL läuft auf echten Datenbanken', () => {
 
     test(`SQLite strict=${strict} autoKeys=${autoKeys}`, () => {
       for (const s of seeds) {
-        const { sql, schema } = generate(executable(s), 'modern:sqlite', { strict, autoKeys }, {});
+        const { sql, schema } = generate(executable(s), 'sqlite', { strict, autoKeys }, {});
         const db = new DatabaseSync(':memory:');
         try { db.exec(sql); } catch (e) { throw new Error(`Fall ${s}: ${(e as Error).message}\n${sql}`); }
         // Deckt Fremdschlüssel auf, deren Zieltabelle oder -spalten nicht passen
@@ -50,5 +51,5 @@ describe('SQL läuft auf echten Datenbanken', () => {
 });
 
 test('alle Dialekte erzeugen für jedes Diagramm ein Skript', () => {
-  for (const s of seeds) for (const d of DIALECTS) expect(generate(randomDiagram(s), d.id, { autoKeys: true }, {}).sql).toMatch(/CREATE TABLE/);
+  for (const s of seeds) for (const d of DIALECTS) expect(generate(executable(s), d.id, { autoKeys: true }, {}).sql).toMatch(/CREATE TABLE/);
 });

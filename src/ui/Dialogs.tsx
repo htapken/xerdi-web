@@ -53,8 +53,7 @@ function SqlDialog() {
     <button type="button" className="button primary" onClick={() => download(sql, `${safeName(diagram.name)}.sql`, 'application/sql')}><Download size={16} />{tr('Als .sql speichern', 'Save as .sql')}</button></>}>
     <div className="sql"><div className="options">
       <Field label={tr('SQL-Dialekt', 'SQL dialect')}>{(id) => <select id={id} value={o.dialect} onChange={(e) => put({ dialect: e.target.value as DialectId })}>
-        <optgroup label={tr('Aktuelle Systeme', 'Current systems')}>{DIALECTS.filter((d) => d.modern).map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}</optgroup>
-        <optgroup label={tr('Dialekte des ursprünglichen XERDi', 'Dialects of the original XERDi')}>{DIALECTS.filter((d) => !d.modern).map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}</optgroup></select>}</Field>
+        {DIALECTS.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}</select>}</Field>
       <fieldset><legend>{tr('Überführung bis Schritt', 'Map up to step')}</legend><ol className="steps">{[1, 2, 3, 4, 5, 6, 7].map((s) => <li key={s}><button type="button" className={s <= step ? 'on' : ''} aria-pressed={s === step} onClick={() => setStep(s)}>{stepName(s)}</button></li>)}</ol></fieldset>
       <fieldset><legend>{tr('Optionen', 'Options')}</legend>
         <Check label={tr('Künstliche Schlüssel erzeugen', 'Generate surrogate keys')} hint={tr('Spalte „ID“ für Entitäten ohne Primärschlüssel', 'Column “ID” for entities without a primary key')} value={o.autoKeys} onChange={(v) => put({ autoKeys: v })} />
@@ -108,7 +107,7 @@ function DbDialog() {
 // ---------------------------------------------------------------- Business-Rules
 function RulesDialog() {
   const d = useDoc((x) => x.diagram), [tab, setTab] = useState<'desc' | Rule['type']>('desc'), ix = useMemo(() => new Index(d), [d]);
-  const named = d.nodes.filter((n): n is Exclude<DNode, { kind: 'generalization' }> => n.kind !== 'generalization');
+  const named = d.nodes.filter((n): n is Extract<DNode, { name: string }> => 'name' in n);
   const label = (n: (typeof named)[number]) => { const o = n.kind === 'attribute' ? ix.parentOf(n.id) : undefined, p = o !== undefined ? ix.nodes.get(o) : undefined; return p && 'name' in p ? `${p.name}.${n.name}` : n.name; };
   const list = d.rules.filter((r) => r.type === tab);
   const swap = (a: Rule, b: Rule) => edit((g) => { const i = g.rules.findIndex((r) => r.id === a.id), j = g.rules.findIndex((r) => r.id === b.id); [g.rules[i], g.rules[j]] = [g.rules[j], g.rules[i]]; });

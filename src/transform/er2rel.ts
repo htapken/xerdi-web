@@ -86,10 +86,14 @@ export function toRelational(d: Diagram, { lastStep = 7, autoKeys = false, stric
       ...(autoKeys && !pk.length && !ps.length
         ? [{ id: e, name: 'ID', comment: 'Automatically created ID', domain: { ...INT32, notNull: true }, autoNumber: true }] : []),
       ...columns(pk),
-      ...(withParents ? ps.flatMap((p) => foreignColumns(p)) : []),
+      ...(withParents ? ps.flatMap((p) => foreignColumns(p, true, parentRole(e, p))) : []),
     ];
   };
-  const foreignColumns = (e: number, notNull = true): Column[] => {
+  /** Rollenname der Entität `p` in der Beziehung, über die sie `e` identifiziert */
+  const parentRole = (e: number, p: number) => (identifying.get(e) ?? []).flatMap((r) => parts.get(r)!).find((x) => x.entity === p)?.edge.role;
+  /** Ein Rollenname unterscheidet Fremdschlüssel auf dieselbe Relation, etwa Vorgesetzter_PersNr. */
+  const foreignColumns = (e: number, notNull = true, role?: string): Column[] => foreignBase(e, notNull).map((c) => (role ? { ...c, name: `${role}_${c.name}` } : c));
+  const foreignBase = (e: number, notNull: boolean): Column[] => {
     const pk = keyOf(e), ps = parents(e);
     return [
       ...(autoKeys && !pk.length && !ps.length ? [{ id: newId(), name: 'ID', domain: { ...INT32, notNull } }] : []),
@@ -97,7 +101,7 @@ export function toRelational(d: Diagram, { lastStep = 7, autoKeys = false, stric
         const { name, domain: { datatype, params } } = A(i);
         return { id: newId(), name, domain: { datatype, params, notNull, enumeration: [] } };
       }),
-      ...ps.flatMap((p) => foreignColumns(p, notNull)),
+      ...ps.flatMap((p) => foreignColumns(p, notNull, parentRole(e, p))),
     ];
   };
   const ids = (c: Column[]) => c.map((x) => x.id);
@@ -136,7 +140,7 @@ export function toRelational(d: Diagram, { lastStep = 7, autoKeys = false, stric
   }
   // Schritt 2: schwache Entitäten
   if (lastStep >= 2) for (const e of entities) if (e.weak) {
-    const fks = parents(e.id).map((p) => { const c = foreignColumns(p); return { c, f: fk(c, p) }; });
+    const fks = parents(e.id).map((p) => { const c = foreignColumns(p, true, parentRole(e.id, p)); return { c, f: fk(c, p) }; });
     const pk = [...keyColumns(e.id, false), ...fks.flatMap((x) => x.c)];
     create({ id: e.id, name: e.name, ...text(e.description), columns: [...pk, ...columns(nonKey(e.id))], primaryKey: ids(pk), foreignKeys: fks.map((x) => x.f), unique: candidates(e.id) });
   }
@@ -147,17 +151,19 @@ export function toRelational(d: Diagram, { lastStep = 7, autoKeys = false, stric
     if (step <= 4) {
       const [e1, e2] = ordered(r.id);
       const notNull = strict ? e1.total : e1.total || e2.total;
-      const c = foreignColumns(e2.entity, notNull);
+      const c = foreignColumns(e2.entity, notNull, e2.edge.role);
       extend(e1.entity, [...c, ...own], fk(c, e2.entity, notNull ? 'noAction' : 'setNull'), strict && step === 3 ? ids(c) : undefined);
       continue;
     }
-    const fks = parts.get(r.id)!.map((p) => { const c = foreignColumns(p.entity); return { p, c, f: fk(c, p.entity) }; });
+    const fks = parts.get(r.id)!.map((p) => { const c = foreignColumns(p.entity, true, p.edge.role); return { p, c, f: fk(c, p.entity) }; });
     const many = fks.filter((x) => isMany(x.p));
     // Nimmt eine Entität mehrfach teil, zählt das Original alle ihre Fremdschlüssel zum Primärschlüssel;
     // exakt sind nur die der Teilnahmen mit Kardinalität ≠ 1.
     const inKey = !many.length ? fks.slice(0, 1) : exactKeys || step === 5 ? many : [...new Set(many.flatMap((m) => fks.filter((x) => x.p.entity === m.p.entity)))];
     const pk = inKey.flatMap((x) => ids(x.c));
-    create({ id: r.id, name: r.name, ...text(r.description), columns: [...fks.flatMap((x) => x.c), ...own], primaryKey: pk, foreignKeys: fks.map((x) => x.f), unique: candidates(r.id) });
+    // (…,1) an einer n-stelligen Beziehung: Jede Entität kommt höchstens einmal vor.
+    const once = strict && step === 6 ? fks.filter((x) => ix.range(x.p.edge).max === 1).map((x) => ids(x.c)).filter((u) => u.length && u.join() !== pk.join()) : [];
+    create({ id: r.id, name: r.name, ...text(r.description), columns: [...fks.flatMap((x) => x.c), ...own], primaryKey: pk, foreignKeys: fks.map((x) => x.f), unique: [...candidates(r.id), ...once] });
   }
   // Schritt 7: mehrwertige Attribute
   if (lastStep >= 7) {
@@ -172,7 +178,7 @@ export function toRelational(d: Diagram, { lastStep = 7, autoKeys = false, stric
       if (ix.kind(target) === 'entity') key = foreignColumns(target);
       else {
         const p = parts.get(target)!, many = p.filter(isMany);
-        key = (p.length === 2 ? p : many.length ? many : p.slice(0, 1)).flatMap((x) => foreignColumns(x.entity));
+        key = (p.length === 2 ? p : many.length ? many : p.slice(0, 1)).flatMap((x) => foreignColumns(x.entity, true, x.edge.role));
       }
       const own = columns(complex(a.id) ? simple(a.id) : [a.id]);
       const all = [...key, ...own];

@@ -3,11 +3,12 @@ import type { DatatypeName, EdgeKind, NodeKind, Notation, Transform } from '../m
 import type { ProblemCode } from '../model/validate';
 
 export const kindName = (k: NodeKind | EdgeKind): string => ({
-  entity: tr('Entität', 'Entity'), relationship: tr('Beziehung', 'Relationship'), attribute: tr('Attribut', 'Attribute'), generalization: tr('Generalisierung', 'Generalization'),
+  entity: tr('Entität', 'Entity'), relationship: tr('Beziehung', 'Relationship'), attribute: tr('Attribut', 'Attribute'), generalization: tr('Generalisierung', 'Generalization'), category: tr('Kategorie (Union-Typ)', 'Category (union type)'),
   attributeEdge: tr('Attributkante', 'Attribute edge'), relationshipEdge: tr('Beziehungskante', 'Relationship edge'),
   generalizationEdge: tr('Generalisierungskante', 'Generalization edge'), specializationEdge: tr('Spezialisierungskante', 'Specialization edge'),
+  categoryEdge: tr('Kategoriekante', 'Category edge'), unionEdge: tr('Kante zur Superentität', 'Edge to super entity'),
 }[k]);
-export const notationName = (n: Notation) => [tr('Elmasri/Navathe', 'Elmasri/Navathe'), 'Kleuker', tr('Krähenfuß', 'Crow’s foot')][n];
+export const notationName = (n: Notation) => [tr('Elmasri/Navathe', 'Elmasri/Navathe'), 'Chen', tr('Krähenfuß', 'Crow’s foot')][n];
 export const datatypeName = (t: DatatypeName): string => ({
   char: tr('Zeichenkette fester Länge', 'Fixed-length string'), varchar: tr('Zeichenkette variabler Länge', 'Variable-length string'), integer: tr('Ganzzahl', 'Integer'),
   decimal: tr('Festkommazahl', 'Fixed-point number'), float: tr('Gleitkommazahl', 'Floating-point number'), date: tr('Datum', 'Date'), time: tr('Uhrzeit', 'Time'),
@@ -41,6 +42,10 @@ export const problemText = (c: ProblemCode): string => ({
   OneWeakEntityNeeded: tr('Es wird eine Verbindung zu einer schwachen Entität benötigt.', 'A connection to a weak entity is required.'),
   NotDocked: tr('Das Attribut gehört zu keiner Entität, keiner Beziehung und keinem anderen Attribut.', 'The attribute belongs to no entity, relationship or other attribute.'),
   IncompleteGeneralization: tr('Unvollständige Generalisierung: Superentität oder Subentität fehlt.', 'Incomplete generalization: super or sub entity is missing.'),
+  IncompleteCategory: tr('Unvollständige Kategorie: Sie braucht eine Subentität und mindestens zwei Superentitäten.', 'Incomplete category: it needs a sub entity and at least two super entities.'),
+  NoSharedKey: tr('Die Superentitäten haben keinen gleich aufgebauten Primärschlüssel. Bei der Überführung entsteht ein Surrogatschlüssel.', 'The super entities do not have primary keys of the same structure. The mapping will use a surrogate key.'),
+  ForeignDefiningAttribute: tr('Das definierende Attribut gehört nicht zur Superentität.', 'The defining attribute does not belong to the super entity.'),
+  OverlappingByAttribute: tr('Ein einwertiges definierendes Attribut ergibt immer disjunkte Subentitäten.', 'A single-valued defining attribute always yields disjoint sub entities.'),
   MissingEntity: tr('Eine Verbindung zu einer Entität fehlt.', 'A connection to an entity is missing.'),
   MissingRelationship: tr('Eine Verbindung zu einer Beziehung fehlt.', 'A connection to a relationship is missing.'),
   IncompleteSpecialization: tr('Unvollständige Spezialisierung.', 'Incomplete specialization.'),
