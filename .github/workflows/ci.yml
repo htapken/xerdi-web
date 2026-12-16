@@ -9,6 +9,7 @@ on:
 permissions:
   contents: read
 
+# Veröffentlicht wird nur, solange das Repository öffentlich ist.
 jobs:
   pruefen:
     runs-on: ubuntu-latest
@@ -21,13 +22,13 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
-      - if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+      - if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !github.event.repository.private
         uses: actions/upload-pages-artifact@v5
         with:
           path: dist
 
   veroeffentlichen:
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !github.event.repository.private
     needs: pruefen
     runs-on: ubuntu-latest
     permissions:

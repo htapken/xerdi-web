@@ -54,10 +54,11 @@ Danach steht unter <http://localhost:4173> im SQL-Dialog „In Datenbank schreib
 
 ## Auf GitHub Pages veröffentlichen
 
-1. Repository auf GitHub anlegen und den Zweig `main` hochladen.
+1. Das Repository unter *Settings → General* öffentlich schalten.
 2. Unter *Settings → Pages* als Quelle *GitHub Actions* wählen.
+3. Unter *Actions* den Workflow „Prüfen und veröffentlichen“ starten.
 
-Jeder Push auf `main` wird geprüft und anschließend veröffentlicht.
+Danach wird jeder Push auf `main` geprüft und veröffentlicht. Solange das Repository privat ist, laufen nur die Prüfungen.
 
 ## Aufbau
 
