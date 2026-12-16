@@ -9,10 +9,14 @@ export interface Doc {
   key: string; diagram: Diagram; past: Diagram[]; future: Diagram[];
   /** zuletzt gespeicherter Stand; `undefined`, wenn es ungesicherte Änderungen aus einer früheren Sitzung gibt */
   saved?: Diagram; handle?: FileSystemFileHandle; compressed: boolean;
+  /** Dateiinhalt, wie er hier zuletzt gelesen oder geschrieben wurde */
+  disk?: Uint8Array;
+  /** Die Datei wurde anderswo geändert; automatisches Speichern pausiert bis zur Entscheidung. */
+  conflict?: boolean;
   view: View; hidden: number[]; selection: number[];
 }
 export type Tool = 'select' | 'hand' | NodeKind | 'relationshipEdge' | 'specializationEdge';
-export type DialogName = 'sql' | 'rules' | 'settings' | 'help' | 'shortcuts' | 'about' | 'db';
+export type DialogName = 'sql' | 'rules' | 'settings' | 'help' | 'shortcuts' | 'about' | 'db' | 'share';
 export interface Settings {
   lang: Lang; theme: 'system' | 'light' | 'dark'; transform: Transform; autosave: boolean; autoValidate: boolean; minimap: boolean; panel: boolean; snap: boolean;
   sql: { dialect: DialectId; autoKeys: boolean; delimited: boolean; strict: boolean; skipDerived: boolean };
@@ -59,11 +63,33 @@ export const get = useStore.getState;
 export const set = useStore.setState;
 
 let timer: ReturnType<typeof setTimeout> | undefined, warned = false;
+/** Stand, den dieser Tab zuletzt mit dem Browser-Speicher abgeglichen hat, je Diagramm */
+const synced = new Map<string, string>();
+const fingerprint = new Map<string, [Doc, string]>();
+const pack = (d: Doc): Stored['docs'][number] => ({ key: d.key, diagram: d.diagram, dirty: d.saved !== d.diagram, compressed: d.compressed, view: d.view, hidden: d.hidden });
+const textOf = (d: Doc) => { const c = fingerprint.get(d.key); if (c && c[0] === d) return c[1]; const t = JSON.stringify({ ...pack(d), view: undefined }); fingerprint.set(d.key, [d, t]); return t; };
+for (const d of get().docs) synced.set(d.key, textOf(d));
+/**
+ * Mehrere Tabs teilen sich den Browser-Speicher. Geschrieben wird deshalb nur, was sich in diesem Tab geändert hat;
+ * Diagramme und Änderungen anderer Tabs bleiben stehen.
+ */
+function merged(docs: Doc[]): Stored['docs'] {
+  const stored = new Map((read<Stored>(SESSION)?.docs ?? []).map((d) => [d.key, d]));
+  const mine = docs.map((d) => {
+    const text = textOf(d), other = stored.get(d.key);
+    if (other && synced.get(d.key) === text) return { ...other, view: d.view };
+    synced.set(d.key, text);
+    return pack(d);
+  });
+  const open = new Set(docs.map((d) => d.key));
+  const foreign = [...stored.values()].filter((d) => !open.has(d.key) && !synced.has(d.key) && (d.dirty || d.diagram.nodes.length > 0));
+  return [...mine, ...foreign];
+}
 function persist() {
   const { docs, active, settings } = get();
   try {
     localStorage.setItem(SETTINGS, JSON.stringify(settings));
-    const s: Stored = { active, docs: docs.map((d) => ({ key: d.key, diagram: d.diagram, dirty: d.saved !== d.diagram, compressed: d.compressed, view: d.view, hidden: d.hidden })) };
+    const s: Stored = { active, docs: merged(docs) };
     localStorage.setItem(SESSION, JSON.stringify(s));
   } catch {
     if (!warned) { warned = true; toast(tr('Der Browser-Speicher ist voll oder gesperrt. Bitte Diagramme als Datei speichern.', 'Browser storage is full or blocked. Please save your diagrams as files.'), 'error'); }

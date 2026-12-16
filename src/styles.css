@@ -190,6 +190,7 @@ pre { margin: 0; font: 12.5px/1.55 var(--mono); }
 .notice { padding: 9px 12px; border: 1px solid var(--line); border-left: 4px solid var(--sev2); background: var(--raised); overflow-wrap: anywhere; }
 .result .notice { border-top: 0; font-size: 13px; }
 .notice.good { border-left-color: var(--good); } .notice.bad { border-left-color: var(--bad); }
+.link-text { font: 12px/1.5 var(--mono); overflow-wrap: anywhere; field-sizing: fixed; }
 .notice pre { margin: 8px 0; max-height: 160px; overflow: auto; white-space: pre-wrap; }
 .rules { width: 100%; border-collapse: collapse; }
 .rules th { text-align: left; font-weight: 500; font-size: 13px; color: var(--muted); padding: 6px 12px 6px 0; }

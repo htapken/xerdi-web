@@ -1,6 +1,7 @@
 import { ArrowDown, ArrowUp, Copy, Database, Download, Plus, Trash2, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { download } from '../io/files';
+import { toLink } from '../io/link';
 import { safeName } from '../io/xml';
 import { tr } from '../i18n';
 import { Index, nextId } from '../model/ops';
@@ -104,6 +105,20 @@ function DbDialog() {
   </Dialog>;
 }
 
+// ---------------------------------------------------------------- Teilen
+function ShareDialog() {
+  const diagram = useDoc((d) => d.diagram), link = useMemo(() => toLink(diagram, location.href), [diagram]);
+  const local = /^(localhost|127\.|\[::1\]|.*\.localhost$)/.test(location.hostname);
+  const copy = async () => { try { await navigator.clipboard.writeText(link); toast(tr('Link kopiert.', 'Link copied.')); closeDialog(); } catch { toast(tr('Kopieren ist hier nicht erlaubt. Bitte den Link markieren und selbst kopieren.', 'Copying is not allowed here. Please select the link and copy it yourself.'), 'error'); } };
+  return <Dialog title={tr('Per Link teilen', 'Share by link')} onClose={closeDialog} foot={<><span className="grow" /><button type="button" className="button primary" onClick={copy}><Copy size={16} />{tr('Link kopieren', 'Copy link')}</button></>}>
+    <p>{tr('Wer den Link öffnet, erhält eine eigene Kopie des jetzigen Stands. Spätere Änderungen werden nicht übertragen, auf keiner Seite.', 'Anyone who opens the link gets their own copy of the current state. Later changes are not transferred in either direction.')}</p>
+    {local && <p className="notice">{tr('XERDi läuft gerade nur auf diesem Rechner. Der Link funktioniert deshalb nur hier, bis das Programm veröffentlicht ist.', 'XERDi is currently running on this computer only. The link will only work here until the program is published.')}</p>}
+    {link.length > 8000 && <p className="notice">{tr(`Der Link ist mit ${link.length.toLocaleString('de')} Zeichen sehr lang. Manche Mail- und Chatprogramme schneiden ihn ab. Die .eer-Datei ist dann der sichere Weg.`, `At ${link.length.toLocaleString('en')} characters the link is very long. Some mail and chat programs cut it off; the .eer file is safer.`)}</p>}
+    <textarea readOnly rows={4} className="link-text" aria-label="Link" value={link} onFocus={(e) => e.target.select()} />
+    <p className="muted">{tr('Das ganze Diagramm steckt im Link selbst, einschließlich Beschreibungen und Business-Rules. Es wird nicht an einen Server gesendet. Wer den Link hat, kann es lesen.', 'The whole diagram is contained in the link itself, including descriptions and business rules. It is not sent to a server. Anyone who has the link can read it.')}</p>
+  </Dialog>;
+}
+
 // ---------------------------------------------------------------- Business-Rules
 function RulesDialog() {
   const d = useDoc((x) => x.diagram), [tab, setTab] = useState<'desc' | Rule['type']>('desc'), ix = useMemo(() => new Index(d), [d]);
@@ -141,7 +156,7 @@ function SettingsDialog() {
 const About = () => <Dialog title={tr('Über XERDi', 'About XERDi')} onClose={closeDialog}><div className="prose">
   <p>{tr('XERDi modelliert Datenbanken mit (erweiterten) Entity-Relationship-Diagrammen und überführt sie nach dem Algorithmus von Elmasri und Navathe in relationale Schemata und SQL.', 'XERDi models databases with (enhanced) entity–relationship diagrams and maps them to relational schemas and SQL using the algorithm by Elmasri and Navathe.')}</p>
   <h3>{tr('Ursprüngliches Programm', 'Original program')}</h3>
-  <dl className="credits"><dt>Prof. Dr.-Ing. Heiko Tapken</dt><dd>{tr('Projektleitung', 'Project lead')}</dd><dt>Christian Burmeister</dt><dd>{tr('Transformationen, XML', 'Transformations, XML')}</dd><dt>Kiril Schroeder, Maik Fruhner</dt><dd>{tr('Anzeige, Bedienung, Modell', 'Display, user interface, model')}</dd><dt>Fabian Schipp</dt><dd>{tr('Krähenfuß-Notation, Darstellung', 'Crow’s foot notation, rendering')}</dd></dl>
+  <dl className="credits"><dt>Prof. Dr.-Ing. Heiko Tapken</dt><dd>{tr('Projektleitung', 'Project lead')}</dd><dt>Dr. Marco Grawunder ({tr('Uni Oldenburg', 'University of Oldenburg')})</dt><dd>{tr('Projektleitung', 'Project lead')}</dd><dt>Christian Burmeister ({tr('Uni Oldenburg', 'University of Oldenburg')})</dt><dd>{tr('Transformationen, XML', 'Transformations, XML')}</dd><dt>Kiril Schroeder, Maik Fruhner ({tr('Hochschule Osnabrück', 'Osnabrück University of Applied Sciences')})</dt><dd>{tr('Anzeige, Bedienung, Modell', 'Display, user interface, model')}</dd><dt>Fabian Schipp ({tr('Uni Oldenburg', 'University of Oldenburg')})</dt><dd>{tr('Krähenfuß-Notation, Darstellung', 'Crow’s foot notation, rendering')}</dd><dt>Timo Schröder ({tr('Hochschule Osnabrück', 'Osnabrück University of Applied Sciences')})</dt><dd>{tr('Überarbeitungen', 'Revisions')}</dd></dl>
   <p className="muted">{tr('Diese Webversion ist eine Neuentwicklung. Die Überführungsregeln wurden gegen die Ausgaben des ursprünglichen Programms getestet.', 'This web version is a rewrite. Its mapping rules are tested against the output of the original program.')}</p>
   <p className="muted">XERDi Web {__VERSION__}</p></div></Dialog>;
 declare const __VERSION__: string;
@@ -149,7 +164,7 @@ declare const __VERSION__: string;
 export function Dialogs() {
   const dialog = useStore((s) => s.dialog), c = useStore((s) => s.confirm);
   return <>
-    {dialog === 'sql' && <SqlDialog />}{dialog === 'db' && <DbDialog />}{dialog === 'rules' && <RulesDialog />}{dialog === 'settings' && <SettingsDialog />}{dialog === 'about' && <About />}
+    {dialog === 'sql' && <SqlDialog />}{dialog === 'db' && <DbDialog />}{dialog === 'rules' && <RulesDialog />}{dialog === 'settings' && <SettingsDialog />}{dialog === 'about' && <About />}{dialog === 'share' && <ShareDialog />}
     {dialog === 'help' && <Dialog medium title={tr('Handbuch', 'Manual')} onClose={closeDialog}><Help /></Dialog>}
     {dialog === 'shortcuts' && <Dialog title={tr('Tastenkürzel', 'Keyboard shortcuts')} onClose={closeDialog}><Shortcuts /></Dialog>}
     {c && <Dialog title={c.text} onClose={() => c.done('cancel')} foot={<><span className="grow" />{[...c.buttons].reverse().map((b) => <button key={b.value} type="button" autoFocus={b.primary} className={`button${b.primary ? ' primary' : ''}${b.danger ? ' danger' : ''}`} onClick={() => c.done(b.value)}>{b.label}</button>)}</>}>{c.detail && <p>{c.detail}</p>}</Dialog>}

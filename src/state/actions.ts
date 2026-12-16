@@ -1,4 +1,5 @@
-import { download, pickFiles, saveDoc } from '../io/files';
+import { ConflictError, download, pickFiles, saveDoc } from '../io/files';
+import { fromLink } from '../io/link';
 import { EerFormatError, fromBytes, safeName } from '../io/xml';
 import { tr } from '../i18n';
 import { Index, emptyDiagram, extract, insert, makeEdge, makeNode, nextId, nodeOf, remove, switchDirection } from '../model/ops';
@@ -138,7 +139,7 @@ export async function openFiles(files: { file: File; handle?: FileSystemFileHand
     try {
       const bytes = new Uint8Array(await file.arrayBuffer()), { diagram, zoom } = fromBytes(bytes);
       if (!diagram.name) diagram.name = file.name.replace(/\.(eer|xml)$/i, '');
-      openDoc(newDoc(diagram, { handle, compressed: bytes[0] === 0x50 && bytes[1] === 0x4b, view: { x: 0, y: 0, zoom } }));
+      openDoc(newDoc(diagram, { handle, disk: bytes, compressed: bytes[0] === 0x50 && bytes[1] === 0x4b, view: { x: 0, y: 0, zoom } }));
       requestAnimationFrame(() => fit(true));
     } catch (e) {
       if (!(e instanceof EerFormatError)) console.error(e);
@@ -147,16 +148,44 @@ export async function openFiles(files: { file: File; handle?: FileSystemFileHand
   }
 }
 export const open = async () => openFiles(await pickFiles());
-export async function save(as = false, key = get().active): Promise<boolean> {
+/** Öffnet das Diagramm aus der Adresse, falls sie eines enthält, und entfernt es dort. */
+export function openLink() {
+  const { hash, pathname, search } = location;
+  try {
+    const d = fromLink(hash);
+    if (!d) return;
+    history.replaceState(null, '', pathname + search);
+    openDoc(newDoc(d, { saved: undefined }));
+    requestAnimationFrame(() => fit(true));
+    toast(tr(`„${d.name}“ aus dem Link geöffnet. Änderungen bleiben bei Ihnen.`, `Opened “${d.name}” from the link. Changes stay with you.`));
+  } catch {
+    history.replaceState(null, '', pathname + search);
+    toast(tr('Der Link enthält kein vollständiges Diagramm. Möglicherweise wurde er abgeschnitten.', 'The link does not contain a complete diagram. It may have been cut off.'), 'error');
+  }
+}
+export async function save(as = false, key = get().active, force = false): Promise<boolean> {
   const d = get().docs.find((x) => x.key === key);
   if (!d) return false;
   try {
-    const r = await saveDoc(d, as);
+    const r = await saveDoc(d, as, force);
     if (r === false) return false;
-    patchDoc({ saved: d.diagram, ...(typeof r === 'object' ? { handle: r } : {}) }, key);
-    toast(typeof r === 'object' ? tr(`„${r.name}“ gespeichert.`, `“${r.name}” saved.`) : tr('Datei heruntergeladen.', 'File downloaded.'));
+    patchDoc({ saved: d.diagram, ...(typeof r === 'object' ? { ...r, conflict: undefined } : {}) }, key);
+    toast(typeof r === 'object' ? tr(`„${r.handle.name}“ gespeichert.`, `“${r.handle.name}” saved.`) : tr('Datei heruntergeladen.', 'File downloaded.'));
     return true;
-  } catch (e) { toast(tr('Speichern fehlgeschlagen: ', 'Saving failed: ') + (e as Error).message, 'error'); return false; }
+  } catch (e) {
+    if (e instanceof ConflictError) {
+      patchDoc({ conflict: true }, key);
+      const a = await ask(tr(`„${e.file.name}“ wurde inzwischen geändert`, `“${e.file.name}” has been changed`), [
+        { label: tr('Als Kopie speichern …', 'Save as a copy…'), value: 'copy', primary: true }, { label: tr('Andere Fassung öffnen', 'Open other version'), value: 'open' },
+        { label: tr('Überschreiben', 'Overwrite'), value: 'force', danger: true }, { label: tr('Abbrechen', 'Cancel'), value: 'cancel' },
+      ], tr('Jemand anderes oder ein anderes Programm hat die Datei seit Ihrem letzten Öffnen oder Speichern geändert. Beim Überschreiben gehen diese Änderungen verloren.', 'Someone else or another program changed the file since you last opened or saved it. Overwriting discards those changes.'));
+      if (a === 'copy') return save(true, key);
+      if (a === 'force') return save(false, key, true);
+      if (a === 'open') await openFiles([{ file: e.file, handle: d.handle }]);
+      return false;
+    }
+    toast(tr('Speichern fehlgeschlagen: ', 'Saving failed: ') + (e as Error).message, 'error'); return false;
+  }
 }
 export const saveAll = async () => { for (const d of get().docs) if (isDirty(d) && !(await save(false, d.key))) return; };
 export async function close(key = get().active): Promise<boolean> {

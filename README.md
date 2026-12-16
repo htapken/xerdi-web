@@ -28,6 +28,8 @@ Kategorie, Rollennamen, (min,max) und Prädikate:
 
 **Austauschen**
 - Öffnet die `.eer`-Dateien des ursprünglichen XERDi und speichert komprimiert oder als XML. Dateien mit den neuen Elementen kann das ursprüngliche Programm nicht verwenden.
+- Diagramm per Link teilen: Es steckt vollständig im Link und wird an keinen Server gesendet. Empfänger erhalten eine eigene Kopie.
+- Warnung vor dem Überschreiben, wenn eine geöffnete Datei inzwischen anderswo geändert wurde (nur Chrome und Edge, denn andere Browser speichern als Download)
 - Bilder als PNG, JPG, SVG, EPS und PDF, Dokumentation als HTML und PDF
 - Oberfläche auf Deutsch und Englisch, hell und dunkel
 
@@ -82,7 +84,12 @@ Die Überführung wird gegen Ausgaben des ursprünglichen Java-Programms geteste
 
 ## Mitwirkende
 
-Ursprüngliches XERDi: Prof. Dr.-Ing. Heiko Tapken (Projektleitung), Christian Burmeister, Kiril Schroeder, Maik Fruhner, Fabian Schipp.
+Ursprüngliches XERDi:
+
+- Projektleitung: Prof. Dr.-Ing. Heiko Tapken, Dr. Marco Grawunder (Uni Oldenburg)
+- Christian Burmeister, Fabian Schipp (Uni Oldenburg)
+- Kiril Schroeder, Maik Fruhner (Hochschule Osnabrück)
+- Timo Schröder (Hochschule Osnabrück), Überarbeitungen
 
 ## Lizenz
 

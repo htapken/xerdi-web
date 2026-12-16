@@ -42,6 +42,7 @@ export function menus() {
         { label: tr('Speichern', 'Save'), keys: keys('Mod+S'), run: () => act.save() },
         { label: tr('Speichern unter …', 'Save as…'), keys: keys('Mod+Shift+S'), run: () => act.save(true) },
         { label: tr('Alle speichern', 'Save all'), disabled: !s.docs.some(isDirty), run: act.saveAll },
+        { label: tr('Per Link teilen …', 'Share by link…'), disabled: !d.diagram.nodes.length, run: () => set({ dialog: 'share' }) },
         { label: tr('Datei komprimieren', 'Compress file'), checked: d.compressed, run: () => set((x) => ({ docs: x.docs.map((y) => (y.key === d.key ? { ...y, compressed: !y.compressed } : y)) })) },
         { label: tr('Automatisch speichern', 'Save automatically'), checked: s.settings.autosave, run: () => setSettings({ autosave: !s.settings.autosave }) },
         SEP,

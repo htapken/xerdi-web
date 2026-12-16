@@ -20,17 +20,29 @@ declare global {
 const TYPES = [{ description: 'XERDi (*.eer)', accept: { 'application/xml': ['.eer'] } }];
 const aborted = (e: unknown) => e instanceof DOMException && e.name === 'AbortError';
 
-/** Speichert ein Diagramm. Liefert das Dateihandle, `true` nach einem Download und `false` nach einem Abbruch. */
-export async function saveDoc(d: Doc, as: boolean): Promise<FileSystemFileHandle | boolean> {
+/** Die Datei wurde seit dem letzten Lesen oder Schreiben anderswo geändert. */
+export class ConflictError extends Error { constructor(readonly file: File) { super('conflict'); } }
+export interface Written { handle: FileSystemFileHandle; disk: Uint8Array }
+const same = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((v, i) => v === b[i]);
+
+/**
+ * Speichert ein Diagramm. Liefert Handle und Inhalt, `true` nach einem Download und `false` nach einem Abbruch.
+ * Ohne `force` wird eine zwischenzeitlich geänderte Datei nicht überschrieben (ConflictError).
+ * Verglichen wird der Inhalt, denn Synchronisationsdienste ändern das Datum auch ohne Anlass.
+ */
+export async function saveDoc(d: Doc, as: boolean, force = false): Promise<Written | boolean> {
   const bytes = bytesOf(d);
   let h = as ? undefined : d.handle;
   if (!h) {
     if (!window.showSaveFilePicker) { download(bytes, `${safeName(d.diagram.name)}.eer`, 'application/octet-stream'); return true; }
     try { h = await window.showSaveFilePicker({ suggestedName: `${safeName(d.diagram.name)}.eer`, types: TYPES }); } catch (e) { if (aborted(e)) return false; throw e; }
+  } else if (!force && d.disk) {
+    const file = await h.getFile();
+    if (!same(new Uint8Array(await file.arrayBuffer()), d.disk)) throw new ConflictError(file);
   }
   const w = await h.createWritable();
   await w.write(bytes); await w.close();
-  return h;
+  return { handle: h, disk: bytes };
 }
 export async function pickFiles(): Promise<{ file: File; handle?: FileSystemFileHandle }[]> {
   if (window.showOpenFilePicker) {

@@ -1,7 +1,7 @@
 import { Database, FilePlus2, FolderOpen, Hand, MousePointer2, PanelRight, Plus, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { EXAMPLES } from '../examples';
-import { saveDoc } from '../io/files';
+import { ConflictError, saveDoc } from '../io/files';
 import { setLang, tr } from '../i18n';
 import type { Notation } from '../model/types';
 import { validate } from '../model/validate';
@@ -29,6 +29,7 @@ export function App() {
     window.addEventListener('keydown', key); window.addEventListener('dragover', over); window.addEventListener('dragleave', leave); window.addEventListener('drop', dropped);
     return () => { window.removeEventListener('keydown', key); window.removeEventListener('dragover', over); window.removeEventListener('dragleave', leave); window.removeEventListener('drop', dropped); };
   }, []);
+  useEffect(() => { act.openLink(); window.addEventListener('hashchange', act.openLink); return () => window.removeEventListener('hashchange', act.openLink); }, []);
   useAutosave();
   return <div className="app" key={lang}>
     <header className="bar"><span className="brand"><img src="./icon.svg" alt="" width={22} height={22} />XERDi</span><MenuBar menus={menus()} /><span className="grow" /><NotationSwitch />
@@ -49,8 +50,10 @@ function useAutosave() {
   useEffect(() => {
     if (!on) return;
     const t = setTimeout(async () => {
-      for (const d of get().docs) if (d.handle && isDirty(d)) {
-        try { await saveDoc(d, false); patchDoc({ saved: d.diagram }, d.key); } catch { setSettings({ autosave: false }); toast(tr('Automatisches Speichern ist fehlgeschlagen und wurde abgeschaltet.', 'Automatic saving failed and was turned off.'), 'error'); return; }
+      for (const d of get().docs) if (d.handle && isDirty(d) && !d.conflict) {
+        try { const r = await saveDoc(d, false); patchDoc({ saved: d.diagram, ...(typeof r === 'object' ? r : {}) }, d.key); } catch (e) {
+          if (e instanceof ConflictError) { patchDoc({ conflict: true }, d.key); toast(tr(`„${e.file.name}“ wurde anderswo geändert und deshalb nicht automatisch gespeichert. Bitte selbst speichern.`, `“${e.file.name}” was changed elsewhere and not saved automatically. Please save it yourself.`), 'error'); continue; }
+          setSettings({ autosave: false }); toast(tr('Automatisches Speichern ist fehlgeschlagen und wurde abgeschaltet.', 'Automatic saving failed and was turned off.'), 'error'); return; }
       }
     }, 1500);
     return () => clearTimeout(t);
