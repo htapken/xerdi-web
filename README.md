@@ -86,7 +86,7 @@ Die Überführung wird gegen Ausgaben des ursprünglichen Java-Programms geteste
 
 Ursprüngliches XERDi:
 
-- Projektleitung: Prof. Dr.-Ing. Heiko Tapken, Dr. Marco Grawunder (Uni Oldenburg)
+- Projektleitung: Prof. Dr.-Ing. Heiko Tapken (Hochschule Osnabrück), Dr. Marco Grawunder (Uni Oldenburg)
 - Christian Burmeister, Fabian Schipp (Uni Oldenburg)
 - Kiril Schroeder, Maik Fruhner (Hochschule Osnabrück)
 - Timo Schröder (Hochschule Osnabrück), Überarbeitungen
